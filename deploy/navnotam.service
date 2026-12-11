@@ -1,0 +1,52 @@
+# systemd service for the NAVAREA / NOTAM Visualizer on Linux.
+#
+# Install (as root):
+#   useradd --system --home /opt/navnotam --shell /usr/sbin/nologin navnotam
+#   mkdir -p /opt/navnotam/warning-files /opt/navnotam/maps /etc/navnotam
+#   cp target/navnotam.war /opt/navnotam/
+#   cp deploy/navnotam.env.example /etc/navnotam/navnotam.env   # then fill in the passwords
+#   chown -R navnotam:navnotam /opt/navnotam
+#   chown root:navnotam /etc/navnotam/navnotam.env && chmod 640 /etc/navnotam/navnotam.env
+#   cp deploy/navnotam.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now navnotam
+#
+# Check it: systemctl status navnotam;  journalctl -u navnotam -f;  curl http://127.0.0.1:8095/navnotam/api/health
+
+[Unit]
+Description=NAVAREA / NOTAM Visualizer
+# PostgreSQL first when it runs on the same machine; the application also waits up to 5 minutes for it.
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=navnotam
+Group=navnotam
+WorkingDirectory=/opt/navnotam
+EnvironmentFile=/etc/navnotam/navnotam.env
+Environment=APP_HOME=/opt/navnotam
+ExecStart=/usr/bin/java -Xms256m -Xmx1g -jar /opt/navnotam/navnotam.war
+# Fault tolerance: restarted after a crash, a few seconds later, without limit; stopped cleanly with SIGTERM,
+# letting requests in progress finish (server.shutdown=graceful).
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=45
+SuccessExitStatus=143
+
+# Hardening: no privilege gain, read-only system, writable only where the application keeps its files.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictNamespaces=true
+ReadWritePaths=/opt/navnotam/warning-files /opt/navnotam/maps /opt/navnotam
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

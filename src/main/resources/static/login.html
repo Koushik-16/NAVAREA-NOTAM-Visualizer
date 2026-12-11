@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="same-origin">
+    <title>Sign in · NAVAREA / NOTAM</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="css/login.css">
+    <script src="js/theme.js"></script>
+</head>
+<body>
+<main class="card">
+    <div class="brand">
+        <strong>NAVAREA / NOTAM</strong>
+        <span>Warning database</span>
+    </div>
+
+    <form id="signIn" hidden novalidate>
+        <h1>Sign in</h1>
+        <label>User name
+            <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="32">
+        </label>
+        <label>Password
+            <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256">
+        </label>
+        <p class="error" id="signInError" role="alert" hidden></p>
+        <button type="submit" id="signInBtn">Sign in</button>
+        <p class="hint">Accounts are created by an administrator. Ask yours if you need one or have forgotten your password.</p>
+    </form>
+
+    <form id="choose" hidden novalidate>
+        <h1>Choose your password</h1>
+        <p class="hint" id="chooseReason">Your password was set by an administrator. Choose your own before you continue.</p>
+        <input id="accountName" type="text" autocomplete="username" hidden readonly aria-hidden="true">
+        <label id="currentRow">Current password
+            <input id="current" type="password" autocomplete="current-password" maxlength="256">
+        </label>
+        <label>New password
+            <input id="fresh" type="password" autocomplete="new-password" required minlength="12" maxlength="64">
+        </label>
+        <label>New password again
+            <input id="again" type="password" autocomplete="new-password" required minlength="12" maxlength="64">
+        </label>
+        <ul class="rules" id="rules" aria-live="polite">
+            <li data-rule="length">12 to 64 characters</li>
+            <li data-rule="upper">A capital letter (A–Z)</li>
+            <li data-rule="lower">A small letter (a–z)</li>
+            <li data-rule="digit">A number (0–9)</li>
+            <li data-rule="special">A special character, such as ! @ # - _</li>
+            <li data-rule="name">Does not contain your user name</li>
+            <li data-rule="same">Both entries match</li>
+        </ul>
+        <p class="hint">Unrelated words joined with symbols and a number are strong and easy to remember, for example Tide-Lantern-Orbit-47.</p>
+        <p class="error" id="chooseError" role="alert" hidden></p>
+        <button type="submit" id="chooseBtn">Save and continue</button>
+        <button type="button" class="plain" id="chooseSignOut">Sign out</button>
+    </form>
+
+    <p class="status" id="status">Checking…</p>
+</main>
+<script src="js/login.js"></script>
+</body>
+</html>

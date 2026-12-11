@@ -1,0 +1,92 @@
+:root {
+    --bg: #0b1520;
+    --surface: #111e2c;
+    --border: #2a3e53;
+    --text: #e6edf4;
+    --muted: #94a7ba;
+    --accent: #4db5e8;
+    --accent-ink: #052030;
+    --error: #ff8a8d;
+    --ok: #5fd39a;
+    color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+    --bg: #e9eef3;
+    --surface: #ffffff;
+    --border: #cbd5df;
+    --text: #15212e;
+    --muted: #54667a;
+    --accent: #0b6fa8;
+    --accent-ink: #ffffff;
+    --error: #b4232a;
+    --ok: #17803d;
+    color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+
+.card {
+    width: min(380px, 100%);
+    padding: 28px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
+}
+
+.brand { display: flex; flex-direction: column; margin-bottom: 22px; }
+.brand strong { font-size: 16px; letter-spacing: .02em; }
+.brand span { color: var(--muted); font-size: 12px; }
+
+form { display: flex; flex-direction: column; gap: 14px; }
+h1 { margin: 0; font-size: 20px; }
+
+label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+
+input {
+    padding: 9px 11px;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font: inherit;
+}
+
+input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+button {
+    padding: 10px 14px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    border: 0;
+    border-radius: 6px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+button:disabled { opacity: .6; cursor: progress; }
+button.plain { background: none; color: var(--muted); font-weight: 400; }
+
+.hint { margin: 0; color: var(--muted); font-size: 12px; }
+
+.rules { margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }
+.rules li { padding: 1px 0 1px 20px; position: relative; }
+.rules li::before { content: "\25CB"; position: absolute; left: 2px; }
+.rules li.ok { color: var(--ok); }
+.rules li.ok::before { content: "\2713"; font-weight: 700; }
+.error { margin: 0; color: var(--error); font-size: 13px; }
+.status { margin: 0; color: var(--muted); }

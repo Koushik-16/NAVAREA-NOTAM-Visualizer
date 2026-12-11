@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>NAVAREA / NOTAM Visualizer</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="vendor/ol/ol.css">
+    <link rel="stylesheet" href="css/app.css">
+    <script src="js/theme.js"></script>
+</head>
+<body>
+<svg class="sprite" width="0" height="0" aria-hidden="true">
+    <defs>
+        <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+        <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5M4 20h16"/></symbol>
+        <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.7 2.2c-.8.5-1.2 1-1.2 2M12 17h.01"/></symbol>
+        <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16Z" fill="currentColor"/></symbol>
+        <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 5h16l-6 7v6l-4 2v-8L4 5Z"/></symbol>
+        <symbol id="i-home" viewBox="0 0 24 24"><path d="m4 11 8-7 8 7M6 10v10h12V10"/></symbol>
+        <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+        <symbol id="i-ruler" viewBox="0 0 24 24"><path d="m3 16 13-13 5 5L8 21l-5-5ZM7 12l2 2m1-5 3 3m0-6 2 2"/></symbol>
+        <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></symbol>
+        <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 13l9 5 9-5"/></symbol>
+        <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+        <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+        <symbol id="i-prev" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+        <symbol id="i-next" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+        <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
+        <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.5 5.2A9 9 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 3.9M6.5 6.6A17 17 0 0 0 2 12s4 7 10 7a9 9 0 0 0 4.4-1.1"/></symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V4h11v1"/></symbol>
+        <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1m2 4a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/></symbol>
+        <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6V3Zm8 0v5h5M9 13h7M9 17h7"/></symbol>
+        <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+        <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+        <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3V6Z"/></symbol>
+        <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8L7 4Z" fill="currentColor"/></symbol>
+        <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 4h4v16H7zM14 4h4v16h-4z" fill="currentColor"/></symbol>
+        <symbol id="i-route" viewBox="0 0 24 24"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h6a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h6"/></symbol>
+        <symbol id="i-map" viewBox="0 0 24 24"><path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2V6Zm6-2v14m6-12v14"/></symbol>
+    </defs>
+</svg>
+
+<div class="app" id="app">
+    <header class="topbar">
+        <div class="brand">
+            <strong>NAVAREA / NOTAM</strong>
+            <span id="brandSummary">Loading…</span>
+        </div>
+        <nav class="nav" role="tablist" aria-label="Sections">
+            <button class="nav-btn active" role="tab" aria-selected="true" data-tab="warnings" type="button">Warnings</button>
+            <button class="nav-btn" role="tab" aria-selected="false" data-tab="documents" type="button">Documents</button>
+            <button class="nav-btn" role="tab" aria-selected="false" data-tab="plot" type="button">Plot</button>
+            <button class="nav-btn" role="tab" aria-selected="false" data-tab="routes" type="button" title="Plan a route and see the warnings along it">Routes</button>
+        </nav>
+        <label class="search">
+            <svg class="icon"><use href="#i-search"/></svg>
+            <input id="q" type="search" placeholder="Search ID, place, ICAO code or text" aria-label="Search warnings" autocomplete="off">
+            <kbd>/</kbd>
+        </label>
+        <div class="top-actions">
+            <label class="btn primary" for="fileInput" title="Open PDF, DOCX or text files to see their warnings on the map (U)">
+                <svg class="icon"><use href="#i-upload"/></svg><span>Upload</span>
+            </label>
+            <input id="fileInput" type="file" multiple accept=".pdf,.docx,.txt,.text,.msg,.notam,.navtex,.nav,.tlx" class="visually-hidden" tabindex="-1">
+            <input id="folderInput" type="file" webkitdirectory directory multiple class="visually-hidden" tabindex="-1">
+            <div class="user-menu">
+                <button class="btn" id="userBtn" type="button" aria-haspopup="true" aria-expanded="false" title="Your account">
+                    <svg class="icon"><use href="#i-user"/></svg><span id="userName"></span>
+                </button>
+                <div class="popover user-panel" id="userPanel" hidden>
+                    <div class="muted" id="userRole"></div>
+                    <a class="link-btn" href="admin.html" data-admin hidden>Admin panel</a>
+                    <a class="link-btn" href="admin.html#users" data-admin hidden>Manage users</a>
+                    <button class="link-btn" id="changePasswordBtn" type="button">Change password</button>
+                    <button class="link-btn" id="logoutBtn" type="button">Sign out</button>
+                </div>
+            </div>
+            <button class="icon-btn" id="helpBtn" type="button" title="Help and shortcuts (?)" aria-label="Help and shortcuts"><svg class="icon"><use href="#i-help"/></svg></button>
+            <button class="icon-btn" id="themeBtn" type="button" title="Switch light or dark theme" aria-label="Switch theme"><svg class="icon"><use href="#i-theme"/></svg></button>
+        </div>
+    </header>
+
+    <div class="workspace">
+        <aside class="side" id="side">
+            <!-- Warnings: filters beside full-height results -->
+            <section class="page active" id="page-warnings">
+                <div class="filters" id="filters" aria-label="Filters">
+                    <div class="filters-head">
+                        <h2>Filters</h2>
+                        <button class="link-btn" id="clearFilters" type="button">Clear all</button>
+                        <button class="btn primary phone-only" id="filtersDone" type="button">Show results</button>
+                    </div>
+
+                    <div class="filter-group">
+                        <h3>Type</h3>
+                        <div class="segmented" id="typeFilter">
+                            <button type="button" data-value="">All</button>
+                            <button type="button" data-value="NAVAREA">NAVAREA</button>
+                            <button type="button" data-value="NOTAM">NOTAM</button>
+                            <button type="button" data-value="COASTAL">Coastal</button>
+                            <button type="button" data-value="NAVTEX">NAVTEX</button>
+                        </div>
+                    </div>
+
+                    <div class="filter-group">
+                        <h3>In force</h3>
+                        <div class="segmented wrap" id="dateMode">
+                            <button type="button" data-value="">Any time</button>
+                            <button type="button" data-value="today">Today</button>
+                            <button type="button" data-value="next7">Next 7 days</button>
+                            <button type="button" data-value="on">On date</button>
+                            <button type="button" data-value="range">Range</button>
+                        </div>
+                        <input class="input" id="date" type="date" aria-label="In force on this date" hidden>
+                        <div class="date-range" id="dateRange" hidden>
+                            <label>From <input class="input" id="from" type="date"></label>
+                            <label>To <input class="input" id="to" type="date"></label>
+                        </div>
+                    </div>
+
+                    <details class="filter-group fold" id="foldSeverity" open>
+                        <summary><h3>Severity</h3><span class="fold-count"></span></summary>
+                        <div class="options" id="severityFilter"></div>
+                    </details>
+
+                    <details class="filter-group fold" id="foldStatus" open>
+                        <summary><h3>Status</h3><span class="fold-count"></span></summary>
+                        <div class="options" id="statusFilter"></div>
+                    </details>
+
+                    <details class="filter-group fold" id="foldCountry" open>
+                        <summary><h3>Country</h3><span class="fold-count"></span></summary>
+                        <input class="input" id="countrySearch" type="search" placeholder="Find a country" aria-label="Find a country">
+                        <div class="options scroll" id="countryFilter"></div>
+                    </details>
+
+                    <details class="filter-group fold" id="foldCategory">
+                        <summary><h3>Category</h3><span class="fold-count"></span></summary>
+                        <div class="options" id="categoryFilter"></div>
+                    </details>
+
+                    <label class="toggle-row"><input type="checkbox" id="withinView"> Only in the map view</label>
+                </div>
+                <div class="resizer" id="filtersResizer" role="separator" aria-orientation="vertical" aria-label="Resize the filters" tabindex="0"
+                     title="Drag to resize the filters. Double-click for the usual width."></div>
+
+                <div class="results-col">
+                    <div class="quick-views" id="quickViews" role="group" aria-label="Quick views">
+                        <button type="button" data-view="all">All</button>
+                        <button type="button" data-view="inforce">In force now</button>
+                        <button type="button" data-view="priority">Critical and high</button>
+                        <button type="button" data-view="upcoming">Upcoming</button>
+                    </div>
+                    <div class="results-head">
+                        <button class="icon-btn small" id="filtersToggle" type="button" title="Show or hide filters (F)" aria-label="Show or hide filters">
+                            <svg class="icon"><use href="#i-filter"/></svg><span class="count-dot" id="filterCount" hidden></span>
+                        </button>
+                        <span id="resultCount" aria-live="polite"></span>
+                        <select id="sort" class="mini-select" aria-label="Sort results">
+                            <option value="recent">Newest</option>
+                            <option value="severity">Severity</option>
+                        </select>
+                    </div>
+                    <div class="active-filters" id="activeFilters"></div>
+                    <div class="map-scope" id="mapScope">
+                        <span id="mapScopeText"></span>
+                        <button class="link-btn" id="mapScopeBtn" type="button"></button>
+                    </div>
+                    <div class="hidden-bar" id="hiddenBar" hidden>
+                        <span id="hiddenText"></span>
+                        <button class="link-btn" id="showAllHidden" type="button">Switch all back on</button>
+                    </div>
+                    <div class="results" id="results" tabindex="-1">
+                        <div id="resultItems"></div>
+                        <div id="resultSentinel" class="sentinel"></div>
+                    </div>
+                    <div class="results-foot">
+                        <span class="muted">Export:</span>
+                        <a class="link-btn" id="exportXlsx" href="#" download title="Excel workbook with every detail">Excel</a>
+                        <a class="link-btn" id="exportCsv" href="#" download>CSV</a>
+                        <a class="link-btn" id="exportGeoJson" href="#" download>GeoJSON</a>
+                        <button class="link-btn" id="copyLink" type="button">Copy link</button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Documents -->
+            <section class="page" id="page-documents">
+                <label class="dropzone" for="fileInput">
+                    <svg class="icon large"><use href="#i-upload"/></svg>
+                    <b>Drop files here, or click to choose</b>
+                    <span id="dropHint">PDF, DOCX or text, up to 50 MB each.</span>
+                </label>
+                <label class="btn wide inset folder-btn" for="folderInput" data-admin hidden title="Read every warning file in a folder and its subfolders, then save them to the database">
+                    <svg class="icon"><use href="#i-folder"/></svg><span>Upload a whole folder</span>
+                </label>
+                <div id="uploadPanel" hidden>
+                    <div class="section-head">
+                        <h2 id="uploadHeading">Your files</h2>
+                        <button class="link-btn" id="showNew" type="button" hidden>Show warnings</button>
+                        <button class="link-btn" id="clearUploadBtn" type="button" hidden>Clear</button>
+                    </div>
+                    <progress id="uploadProgress" hidden></progress>
+                    <div class="muted inset-text" id="uploadProgressText" hidden></div>
+                    <div id="uploadResults"></div>
+                    <button class="btn primary wide inset" id="storeUploadBtn" type="button" hidden>Save to database</button>
+                    <div class="upload-list" id="uploadList"></div>
+                </div>
+                <p class="muted inset-text" data-admin hidden>Originals are kept unchanged in <code id="archiveFolder"></code></p>
+                <div class="section-head">
+                    <h2>Stored documents</h2>
+                    <span id="documentCount" class="muted"></span>
+                </div>
+                <input class="input inset" id="documentSearch" type="search" placeholder="Find by file name" aria-label="Find a document by file name">
+                <div id="documentList"></div>
+                <button class="btn wide inset" id="moreDocuments" type="button" hidden>Show more</button>
+            </section>
+
+            <!-- Plot -->
+            <section class="page" id="page-plot">
+                <div class="plot">
+                    <p class="muted">Paste coordinates in any format to see them on the map. Nothing is stored.</p>
+                    <div class="examples" id="plotExamples">
+                        <span class="muted">Try:</span>
+                        <button class="chip" type="button" data-example="24-24-30N 066-42.00E&#10;24-19.00N 066-58.00E&#10;24-00.00N 066-39.00E">Polygon</button>
+                        <button class="chip" type="button" data-example="WI RADIUS OF 25NM FM 152930N 0734600E">Circle</button>
+                        <button class="chip" type="button" data-example="16-44N TO 16-54N AND 070-41E TO 070-56E">Box</button>
+                        <button class="chip" type="button" data-example="MGRS 44P MV 20938 46395">MGRS</button>
+                        <button class="chip" type="button" data-example="GEOREF MKQG 5250">GEOREF</button>
+                    </div>
+                    <textarea class="input" id="manualText" rows="8" spellcheck="false" aria-label="Coordinates to plot" placeholder="Paste or type coordinates, then press Ctrl+Enter"></textarea>
+                    <div class="row">
+                        <button class="btn primary" id="plotBtn" type="button">Plot on map</button>
+                        <button class="btn" id="clearPlotBtn" type="button">Clear</button>
+                        <button class="btn" id="copyPlotBtn" type="button" hidden>Copy positions</button>
+                    </div>
+                    <div id="plotResult"></div>
+                </div>
+            </section>
+
+            <!-- Routes -->
+            <section class="page" id="page-routes" aria-label="Route planner">
+                <div class="routes">
+                    <div class="row spread">
+                        <h2 id="rtTitle">New route</h2>
+                        <a class="link-btn" id="rtNewTab" href="#page=routes" target="_blank" rel="noopener" title="Open the route planner in a new browser tab">Open in a new tab</a>
+                    </div>
+                    <div class="row wrap">
+                        <button class="btn" id="rtNew" type="button">New</button>
+                        <select class="input rt-open" id="rtOpen" aria-label="Open a saved route"><option value="">Open a saved route…</option></select>
+                        <label class="btn" for="rtImport" title="RTZ (ECDIS), GPX, CSV, or a text file of positions">Import</label>
+                        <input id="rtImport" type="file" accept=".rtz,.gpx,.csv,.txt,.xml" class="visually-hidden" tabindex="-1">
+                        <select class="input" id="rtExport" aria-label="Export the route">
+                            <option value="">Export…</option>
+                            <option value="rtz">RTZ (ECDIS)</option>
+                            <option value="gpx">GPX</option>
+                            <option value="csv">CSV</option>
+                        </select>
+                    </div>
+                    <label class="field">Name <input class="input" id="rtName" type="text" maxlength="120" placeholder="Untitled route" autocomplete="off"></label>
+                    <div class="grid3">
+                        <label class="field">Departure (UTC)
+                            <span class="row"><input class="input" id="rtDeparture" type="datetime-local"><button class="btn small-btn" id="rtDepartNow" type="button" title="Depart now">Now</button></span>
+                        </label>
+                        <label class="field">Speed (kn) <input class="input" id="rtSpeed" type="number" min="0.1" max="60" step="0.1" value="12"></label>
+                        <label class="field" title="Warnings with an area this close to the route, either side, are listed">Corridor (NM) <input class="input" id="rtCorridor" type="number" min="0" max="200" step="0.5" value="5"></label>
+                    </div>
+                    <label class="toggle-row"><input type="checkbox" id="rtShared"> Share with everyone (they can open it, not change it)</label>
+                    <details class="fold rt-notes"><summary><h3>Notes</h3></summary>
+                        <textarea class="input" id="rtNotes" rows="3" maxlength="4000" aria-label="Notes"></textarea>
+                    </details>
+
+                    <div class="row wrap">
+                        <button class="btn primary" id="rtAddMode" type="button" aria-pressed="false">Add waypoints on the map</button>
+                        <button class="btn" id="rtReverse" type="button" title="Sail the route the other way">Reverse</button>
+                        <button class="btn" id="rtFit" type="button" title="Zoom to the route">Zoom to</button>
+                        <button class="btn" id="rtClear" type="button">Clear</button>
+                    </div>
+                    <p class="muted" id="rtHint">Click the chart to add waypoints, or type positions in any format. Drag a waypoint to move it, click a <b>+</b> on a leg to add one there, and select one and press Delete to remove it. GC legs follow the great circle (the shortest way); RL legs keep a constant course. A turn radius rounds the turn at a waypoint.</p>
+                    <div class="rt-table-wrap">
+                        <table class="rt-table">
+                            <thead><tr><th>#</th><th>Waypoint, position</th><th title="Leg to the next waypoint: GC great circle, RL rhumb line">Leg</th><th title="Speed on the leg, knots. Empty: the route speed">kn</th><th title="Turn radius at the waypoint, NM">Turn</th><th>Course, distance, ETA</th><th></th></tr></thead>
+                            <tbody id="rtRows"></tbody>
+                        </table>
+                        <div class="empty" id="rtEmpty">No waypoints yet.</div>
+                    </div>
+                    <div class="rt-summary" id="rtSummary"></div>
+                    <div class="row wrap">
+                        <button class="btn primary" id="rtSave" type="button">Save</button>
+                        <button class="btn" id="rtSaveCopy" type="button" hidden>Save as copy</button>
+                        <button class="btn danger" id="rtDelete" type="button" hidden>Delete</button>
+                        <span class="muted" id="rtState"></span>
+                    </div>
+
+                    <details class="fold rt-voyage" open>
+                        <summary><h3>Voyage</h3></summary>
+                        <div class="row">
+                            <button class="icon-btn" id="rtPlay" type="button" aria-label="Play the voyage" title="Play or pause the voyage (Space)"><svg class="icon"><use href="#i-play"/></svg></button>
+                            <input id="rtTime" type="range" min="0" max="1000" value="0" aria-label="Time along the voyage">
+                            <select class="input" id="rtRate" aria-label="Playback speed" title="Voyage time per second">
+                                <option value="60">1 min/s</option>
+                                <option value="600" selected>10 min/s</option>
+                                <option value="3600">1 h/s</option>
+                                <option value="21600">6 h/s</option>
+                            </select>
+                        </div>
+                        <label class="toggle-row"><input type="checkbox" id="rtFollow" checked> Keep the ship in view</label>
+                        <dl class="kv" id="rtShip"></dl>
+                    </details>
+
+                    <details class="fold" open>
+                        <summary><h3>Warnings along the route</h3><span class="fold-count" id="rtWarnCount"></span></summary>
+                        <label class="toggle-row"><input type="checkbox" id="rtOnlyAtPass" checked> Only those in force when the ship passes</label>
+                        <div id="rtWarnings"></div>
+                    </details>
+                </div>
+            </section>
+            <div class="resizer side-resizer" id="sideResizer" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabindex="0"
+                 title="Drag to resize the side panel. Double-click for the usual width."></div>
+        </aside>
+
+        <main class="map-wrap" id="mapWrap">
+            <div id="map" tabindex="0" aria-label="Map"></div>
+
+            <button class="icon-btn map-btn side-toggle" id="sideToggle" type="button" title="Show or hide the side panel (M)" aria-label="Show or hide the side panel"><svg class="icon"><use href="#i-panel"/></svg></button>
+
+            <div class="map-tools" role="toolbar" aria-label="Map tools">
+                <button class="icon-btn map-btn" id="homeBtn" type="button" title="Back to the default view" aria-label="Default view"><svg class="icon"><use href="#i-home"/></svg></button>
+                <button class="icon-btn map-btn" id="fitBtn" type="button" title="Zoom to the current results" aria-label="Zoom to results"><svg class="icon"><use href="#i-fit"/></svg></button>
+                <button class="icon-btn map-btn" id="gotoBtn" type="button" title="Go to a position (G)" aria-label="Go to a position" aria-expanded="false"><svg class="icon"><use href="#i-target"/></svg></button>
+                <button class="icon-btn map-btn" id="measureBtn" type="button" title="Measure distance" aria-label="Measure distance"><svg class="icon"><use href="#i-ruler"/></svg></button>
+                <button class="icon-btn map-btn" id="layersBtn" type="button" title="Layers and display" aria-label="Layers and display" aria-expanded="false"><svg class="icon"><use href="#i-layers"/></svg></button>
+            </div>
+
+            <form class="popover goto" id="gotoPanel" hidden>
+                <label for="gotoInput">Go to a position, in any format</label>
+                <div class="row">
+                    <input class="input" id="gotoInput" type="text" placeholder="13-05N 080-16E or 44PMV2093846395" autocomplete="off">
+                    <button class="btn primary" type="submit">Go</button>
+                </div>
+                <div class="field-error" id="gotoError" hidden></div>
+            </form>
+
+            <div class="popover layers" id="layersPanel" hidden>
+                <div class="row spread">
+                    <h3>Base map</h3>
+                    <label class="btn small-btn" for="mapFile" data-admin hidden>Load a new map…</label>
+                    <input id="mapFile" type="file" accept=".mbtiles,.pmtiles" class="visually-hidden" tabindex="-1">
+                </div>
+                <p class="muted">One map shows at a time. Only warnings inside its area are drawn.</p>
+                <div class="map-list" id="mapList"></div>
+                <div id="mapUpload" class="map-upload" hidden>
+                    <div class="map-upload-name" id="mapUploadName"></div>
+                    <progress id="mapUploadBar" max="100" value="0"></progress>
+                    <div class="row spread">
+                        <span class="muted" id="mapUploadText"></span>
+                        <button class="link-btn" id="mapUploadCancel" type="button">Cancel</button>
+                    </div>
+                </div>
+                <details class="map-folder" data-admin hidden>
+                    <summary>Very large file, a tile folder or a picture?</summary>
+                    <p class="muted">Copy it into this folder on the server, then refresh: an .mbtiles or .pmtiles file, a folder of
+                        z/x/y tiles (PNG, JPEG, WebP or PBF, as QGIS "Generate XYZ tiles (Directory)" writes), or a PNG/JPEG picture
+                        with its world file (.pgw, .jgw or .wld).</p>
+                    <code id="mapsFolder"></code>
+                    <button class="link-btn" id="mapRefresh" type="button">Refresh the list</button>
+                    <div id="mapProblems"></div>
+                </details>
+                <h3>Layers</h3>
+                <label class="toggle-row"><input type="checkbox" id="layerWarnings" checked> Warnings</label>
+                <label class="stack">Warning opacity
+                    <input id="opacity" type="range" min="0.1" max="1" step="0.05" value="1">
+                </label>
+                <h3>Display</h3>
+                <label class="toggle-row"><input type="checkbox" id="edgeLabels" checked> Edge lengths on selected warning</label>
+                <label class="toggle-row" id="useGpuRow"><input type="checkbox" id="useGpu"> Draw on the graphics card</label>
+                <label class="stack">Coordinate format
+                    <select class="input" id="coordFormat">
+                        <option value="DMS">Degrees, minutes, seconds</option>
+                        <option value="DDM">Degrees, decimal minutes</option>
+                        <option value="DD">Decimal degrees</option>
+                    </select>
+                </label>
+            </div>
+
+            <div class="measure-bar" id="measureBar" hidden>
+                <span id="measureText">Click to add points. Double-click to finish.</span>
+                <button class="link-btn" id="measureDone" type="button">Done</button>
+            </div>
+
+            <div class="notice" id="mapNotice" hidden></div>
+            <div id="popup" class="popup" hidden></div>
+
+            <aside class="detail" id="detail" hidden aria-label="Warning details">
+                <div class="detail-head">
+                    <h2 id="detailTitle"></h2>
+                    <button class="icon-btn small" id="detailPrev" type="button" title="Previous warning (K)" aria-label="Previous warning"><svg class="icon"><use href="#i-prev"/></svg></button>
+                    <button class="icon-btn small" id="detailNext" type="button" title="Next warning (J)" aria-label="Next warning"><svg class="icon"><use href="#i-next"/></svg></button>
+                    <button class="icon-btn small" id="detailClose" type="button" title="Close (Esc)" aria-label="Close details"><svg class="icon"><use href="#i-close"/></svg></button>
+                </div>
+                <div class="detail-actions" id="detailActions"></div>
+                <div class="detail-body" id="detailBody"></div>
+            </aside>
+
+            <footer class="status-bar">
+                <button class="coord-btn" id="coordCopy" type="button" title="Copy this position"><span id="coordText">Move over the map</span></button>
+                <div class="legend" aria-label="Severity colours">
+                    <span><i class="dot critical"></i>Critical</span>
+                    <span><i class="dot high"></i>High</span>
+                    <span><i class="dot medium"></i>Medium</span>
+                    <span><i class="dot low"></i>Low</span>
+                    <span><i class="dot info"></i>Info</span>
+                </div>
+                <span id="layerMode" class="layer-mode"></span>
+            </footer>
+        </main>
+    </div>
+
+    <nav class="mobile-nav" aria-label="List or map">
+        <button type="button" id="mobileList" class="on"><svg class="icon"><use href="#i-list"/></svg>List</button>
+        <button type="button" id="mobileMap"><svg class="icon"><use href="#i-map"/></svg>Map</button>
+    </nav>
+</div>
+
+<dialog class="sheet" id="sourceDialog" aria-labelledby="sourceTitle">
+    <div class="detail-head">
+        <h2 id="sourceTitle"></h2>
+        <button class="icon-btn small" id="sourceClose" type="button" aria-label="Close document"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <pre id="sourceText" tabindex="0"></pre>
+</dialog>
+
+<dialog class="sheet help" id="helpDialog" aria-labelledby="helpTitle">
+    <div class="detail-head">
+        <h2 id="helpTitle">Help</h2>
+        <button class="icon-btn small" id="helpClose" type="button" aria-label="Close help"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="help-body">
+        <h3>Keyboard</h3>
+        <dl class="keys">
+            <dt><kbd>/</kbd></dt><dd>Search</dd>
+            <dt><kbd>J</kbd> <kbd>K</kbd></dt><dd>Next or previous warning</dd>
+            <dt><kbd>H</kbd></dt><dd>Switch the selected warning on or off on the map</dd>
+            <dt><kbd>F</kbd></dt><dd>Show or hide filters</dd>
+            <dt><kbd>M</kbd></dt><dd>Show or hide the side panel</dd>
+            <dt><kbd>G</kbd></dt><dd>Go to a position</dd>
+            <dt><kbd>U</kbd></dt><dd>Open files to see their warnings</dd>
+            <dt><kbd>Space</kbd></dt><dd>Routes page: play or pause the voyage</dd>
+            <dt><kbd>Delete</kbd></dt><dd>Routes page: remove the selected waypoint</dd>
+            <dt><kbd>Esc</kbd></dt><dd>Close the open panel or tool</dd>
+            <dt><kbd>?</kbd></dt><dd>This help</dd>
+        </dl>
+        <h3>Using the map</h3>
+        <p>Click a shape to open its warning. Point at a result to preview it on the map, and click it to zoom there. Click the position in the bottom bar to copy it.</p>
+        <h3>What the map shows</h3>
+        <p>The map starts with no warnings on it. They appear when you filter or search, when you open files (their warnings are drawn with dashed outlines), or when you press Show all. Plotted coordinates and a warning you click always show.</p>
+        <h3>Your files and the database</h3>
+        <p>Opening a file only reads it and shows its warnings. Nothing is stored. Each warning says whether it is new, newer than the stored version, or already stored. Administrators can then choose Save to database; repeats are never stored twice.</p>
+        <h3>Whole folders</h3>
+        <p>Administrators can upload a whole folder of warning files with Upload a whole folder on the Documents page, or by dropping the folder on the page. Every PDF, DOCX and text file in it and its subfolders is read and shown first; Save to database then stores them all. Where each file sat in the folder is kept with it.</p>
+        <h3>NAVTEX</h3>
+        <p>NAVTEX receiver logs (ZCZC … NNNN) and the "NAVTEX warnings in force" lists of the National Hydrographic Office are read like any other file. A warning broadcast by several stations (HA16, JA57 …) is one warning with all their identifiers. Search for an identifier or a chart number to find it.</p>
+        <h3>Routes</h3>
+        <p>The Routes page plans a voyage: waypoints on the chart or typed in, legs along great circles or rhumb lines, turns as arcs, a speed per leg, and the departure time. It lists the warnings within the corridor either side of the route, with when the ship passes each and whether it is in force then. Play the voyage to watch the ship move along it; warnings in force near the ship light up. Routes are saved to the database, and can be shared and exported to ECDIS as RTZ.</p>
+        <h3>Overlapping areas</h3>
+        <p>Larger areas are drawn underneath smaller ones, and every outline has a dark edge, so overlapping areas stay apart. Click where several overlap to choose between them.</p>
+        <h3>Switching things on and off</h3>
+        <p>The eye on a result switches that warning on or off on the map. In its details, each area has its own tick box, and "Only this" shows that warning alone. The base map is chosen under Layers, and warnings outside its area are not drawn. Your choices are remembered in this browser, and exports are not affected.</p>
+        <h3>Sharing a view</h3>
+        <p>Filters are kept in the page address. Use Copy link below the results, or bookmark the page.</p>
+        <h3>What the filters mean</h3>
+        <p><b>In force</b> finds warnings whose validity overlaps those dates. <b>Severity</b> and <b>category</b> are worked out from the wording, because these documents do not publish them. <b>Country</b> covers the issuer and any country named in the text.</p>
+        <h3>Accepted coordinates</h3>
+        <p>Dashed, compact, decimal, symbol and hemisphere-first forms, plus MGRS, USNG, UPS, UTM, GEOREF and GARS.</p>
+    </div>
+</dialog>
+
+<dialog class="sheet password" id="passwordDialog" aria-labelledby="passwordTitle">
+    <form id="passwordForm" class="password-form">
+        <h2 id="passwordTitle">Change password</h2>
+        <label class="stack">Current password
+            <input class="input" id="currentPassword" type="password" autocomplete="current-password" required maxlength="256">
+        </label>
+        <label class="stack">New password
+            <input class="input" id="newPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="64">
+        </label>
+        <label class="stack">New password again
+            <input class="input" id="confirmPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="64">
+        </label>
+        <p class="muted">12 to 64 characters, with at least one capital letter, one small letter, one number and one special character
+            such as ! @ # - or _. It cannot contain your user name. For example: Tide-Lantern-Orbit-47.</p>
+        <div class="field-error" id="passwordError" role="alert" hidden></div>
+        <div class="row">
+            <button class="btn primary" type="submit">Change password</button>
+            <button class="btn" id="passwordCancel" type="button">Cancel</button>
+        </div>
+    </form>
+</dialog>
+
+<div class="drop-overlay" id="dropOverlay" hidden>
+    <svg class="icon large"><use href="#i-upload"/></svg>
+    Drop to open
+</div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="vendor/ol/ol.js"></script>
+<script src="js/vector-basemap.js"></script>
+<script src="js/app.js"></script>
+<script src="js/routes.js"></script>
+</body>
+</html>

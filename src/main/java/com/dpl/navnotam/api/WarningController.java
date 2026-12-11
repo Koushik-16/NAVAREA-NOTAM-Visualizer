@@ -1,0 +1,148 @@
+package com.dpl.navnotam.api;
+
+import com.dpl.navnotam.config.AppProperties;
+import com.dpl.navnotam.search.MapExclusions;
+import com.dpl.navnotam.search.WarningFilter;
+import com.dpl.navnotam.search.WarningQueryService;
+import com.dpl.navnotam.search.WarningWorkbook;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
+import java.sql.Array;
+import java.sql.Timestamp;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/warnings")
+public class WarningController {
+
+    private static final String GEOJSON = "application/geo+json";
+
+    private final WarningQueryService queries;
+    private final AppProperties properties;
+    private final WarningWorkbook workbook;
+
+    public WarningController(WarningQueryService queries, AppProperties properties, WarningWorkbook workbook) {
+        this.queries = queries;
+        this.properties = properties;
+        this.workbook = workbook;
+    }
+
+    @GetMapping
+    public Map<String, Object> list(HttpServletRequest request,
+                                    @RequestParam(defaultValue = "recent") String sort,
+                                    @RequestParam(required = false) String cursor,
+                                    @RequestParam(defaultValue = "50") int size) {
+        WarningQueryService.Page page = queries.list(WarningFilter.from(request), parseSort(sort), cursor, size);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("items", page.items());
+        body.put("nextCursor", page.nextCursor());
+        return body;
+    }
+
+    @GetMapping("/facets")
+    public Map<String, Object> facets(HttpServletRequest request) {
+        return queries.facets(WarningFilter.from(request), MapExclusions.from(request));
+    }
+
+    @GetMapping("/extent")
+    public ResponseEntity<double[]> extent(HttpServletRequest request) {
+        return queries.extent(WarningFilter.from(request), MapExclusions.from(request)).map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    @GetMapping("/{id:\\d+}")
+    public ResponseEntity<Map<String, Object>> detail(@PathVariable long id) {
+        return queries.detail(id).map(ResponseEntity::ok).orElse(ResponseEntity.notFound().build());
+    }
+
+    @GetMapping("/at")
+    public List<Map<String, Object>> at(HttpServletRequest request,
+                                        @RequestParam double lon,
+                                        @RequestParam double lat,
+                                        @RequestParam(defaultValue = "0.01") double tolerance) {
+        return queries.at(WarningFilter.from(request), MapExclusions.from(request), lon, lat, tolerance);
+    }
+
+    @GetMapping(value = "/geojson", produces = {GEOJSON, "application/json"})
+    public ResponseEntity<String> geoJson(HttpServletRequest request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(queries.geoJson(WarningFilter.from(request), MapExclusions.from(request), properties.query().maxMapFeatures()));
+    }
+
+    @GetMapping(value = "/export.geojson", produces = GEOJSON)
+    public ResponseEntity<String> exportGeoJson(HttpServletRequest request) {
+        return ResponseEntity.ok()
+                .header("Content-Disposition", "attachment; filename=\"navnotam-warnings.geojson\"")
+                .body(queries.geoJson(WarningFilter.from(request), MapExclusions.NONE, properties.query().maxExportFeatures()));
+    }
+
+    @GetMapping("/export.xlsx")
+    public void exportExcel(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        WarningFilter filter = WarningFilter.from(request);
+        response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        response.setHeader("Content-Disposition", "attachment; filename=\"navnotam-warnings.xlsx\"");
+        workbook.write(filter, response.getOutputStream());
+    }
+
+    @GetMapping("/export.csv")
+    public void exportCsv(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        WarningFilter filter = WarningFilter.from(request);
+        response.setContentType("text/csv");
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setHeader("Content-Disposition", "attachment; filename=\"navnotam-warnings.csv\"");
+        PrintWriter out = response.getWriter();
+        out.println("identifier,type,status,severity,category,place,location,countries,issued,valid_from,valid_to,permanent,lower,upper,area_km2,text");
+        queries.export(filter, rs -> {
+            Array countries = rs.getArray("countries");
+            out.println(String.join(",",
+                    csv(rs.getString("identifier")), csv(rs.getString("warning_type")), csv(rs.getString("status")),
+                    csv(rs.getString("severity")), csv(rs.getString("category")), csv(rs.getString("place")),
+                    csv(rs.getString("location_icao")),
+                    csv(String.join(" ", Arrays.stream((Object[]) countries.getArray()).map(String::valueOf).toList())),
+                    csv(time(rs.getTimestamp("issued_at"))), csv(time(rs.getTimestamp("valid_from"))),
+                    csv(time(rs.getTimestamp("valid_to"))), csv(String.valueOf(rs.getBoolean("permanent"))),
+                    csv(rs.getString("lower_limit")), csv(rs.getString("upper_limit")),
+                    csv(rs.getObject("area_km2") == null ? "" : String.format(Locale.ROOT, "%.2f", rs.getDouble("area_km2"))), csv(rs.getString("body"))));
+        });
+        out.flush();
+    }
+
+    private static String time(Timestamp timestamp) {
+        return timestamp == null ? "" : timestamp.toInstant().toString();
+    }
+
+    /** Quotes for CSV, and defuses leading characters that spreadsheets would run as a formula. */
+    private static String csv(String value) {
+        if (value == null) {
+            return "";
+        }
+        String safe = value;
+        if (!safe.isEmpty() && "=+-@".indexOf(safe.charAt(0)) >= 0) {
+            safe = "'" + safe;
+        }
+        return "\"" + safe.replace("\"", "\"\"") + "\"";
+    }
+
+    private static WarningQueryService.Sort parseSort(String sort) {
+        try {
+            return WarningQueryService.Sort.valueOf(sort.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Sort must be 'recent' or 'severity'.");
+        }
+    }
+}

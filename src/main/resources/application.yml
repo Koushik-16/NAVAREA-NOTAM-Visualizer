@@ -1,0 +1,125 @@
+server:
+  port: ${SERVER_PORT:8095}
+  # Only this computer can connect unless this is changed. Listening on a network address also needs
+  # HTTPS (SERVER_SSL_*) or an HTTPS proxy in front (SERVER_FORWARD_HEADERS_STRATEGY=native); see README.
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  servlet:
+    context-path: ${CONTEXT_PATH:/navnotam}
+    session:
+      timeout: ${SESSION_TIMEOUT:30m}
+      tracking-modes: cookie
+      cookie:
+        name: NAVNOTAM_SESSION
+        http-only: true
+        same-site: strict
+  # Map requests can list many warning ids.
+  max-http-request-header-size: 64KB
+  error:
+    include-stacktrace: never
+    include-message: never
+    include-exception: false
+  compression:
+    enabled: true
+    mime-types: application/json,application/geo+json,text/html,text/css,text/javascript,application/javascript,text/csv
+    min-response-size: 2KB
+  # On stop, requests in progress finish (up to the timeout below) while new ones are turned away.
+  shutdown: graceful
+
+spring:
+  application:
+    name: navnotam
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/navnotam?currentSchema=navnotam,public}
+    username: ${DB_USER:navnotam}
+    # No default: the password comes from the environment. start.ps1 reads it from the secrets folder outside
+    # the project (%USERPROFILE%\.navnotam\secrets, see scripts\secrets.ps1); start.sh from ~/.config/navnotam.
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:12}
+      minimum-idle: 2
+      pool-name: navnotam-pg
+      # A request waits at most this long for a connection, then gets an error instead of hanging.
+      # (HikariCP takes these in milliseconds.)
+      connection-timeout: 10000
+      # Idle connections are tested every 2 minutes, so a database restart or a dropped network link is
+      # noticed and the connection replaced before a request needs it; connections are renewed every 30.
+      keepalive-time: 120000
+      max-lifetime: 1800000
+  flyway:
+    schemas: navnotam
+    default-schema: navnotam
+    create-schemas: true
+    # The database may still be starting (after a power cut, or with the services started together): wait for
+    # it for up to 5 minutes instead of failing at once.
+    connect-retries: 60
+    connect-retries-interval: 5s
+  session:
+    timeout: ${SESSION_TIMEOUT:30m}
+    jdbc:
+      # Created by migration V5, in the auth schema, out of reach of the database view and GeoServer.
+      table-name: auth.spring_session
+      initialize-schema: never
+      cleanup-cron: "0 * * * * *"
+  servlet:
+    multipart:
+      max-file-size: ${MAX_UPLOAD_FILE:50MB}
+      max-request-size: ${MAX_UPLOAD_REQUEST:100MB}
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          # Browsers check for a newer copy each time, so a rebuild is never hidden by an old cached page.
+          no-cache: true
+
+app:
+  admin:
+    # The first administrator. With no valid ADMIN_PASSWORD, a one-time password is generated instead.
+    username: ${ADMIN_USER:admin}
+    password: ${ADMIN_PASSWORD:}
+  security:
+    allow-insecure-http: ${ALLOW_INSECURE_HTTP:false}
+    session-timeout: ${SESSION_TIMEOUT:30m}
+    # However active a session is, after this long the person signs in again.
+    session-max-lifetime: ${SESSION_MAX_LIFETIME:12h}
+    # Wrong passwords in a row before an account is locked, and for how long.
+    max-failed-logins: 5
+    lockout: 15m
+    # Failed sign-ins from one network address within the lockout time before it is refused.
+    max-failed-logins-per-address: 20
+    initial-password-file: ${INITIAL_PASSWORD_FILE:${user.home}/.navnotam/initial-admin-password.txt}
+    # Set to an administrator's name to give that account a new one-time password at start-up.
+    reset-admin: ${RESET_ADMIN:}
+  archive:
+    # Every ingested file is kept here exactly as it arrived, one folder per source.
+    # Relative to APP_HOME, which defaults to the folder the application is started from. The same settings
+    # therefore work on Windows and Linux; start.ps1 and start.sh both start it from the project folder.
+    dir: ${ARCHIVE_DIR:${APP_HOME:${user.dir}}/warning-files}
+  mbtiles:
+    path: ${MBTILES_PATH:${APP_HOME:${user.dir}}/maps/maptiler-osm-planet.mbtiles}
+    pool-size: 4
+    # Extra maps. Any .mbtiles file here appears in the map's Layers panel, and uploads are saved here.
+    maps-dir: ${MAPS_DIR:${APP_HOME:${user.dir}}/maps}
+    max-upload: ${MAX_MAP_UPLOAD:100GB}
+  geoserver:
+    enabled: ${GEOSERVER_ENABLED:true}
+    url: ${GEOSERVER_URL:http://localhost:8600/geoserver}
+    username: ${GEOSERVER_USER:admin}
+    # No default, for the same reason as the database password.
+    password: ${GEOSERVER_PASSWORD}
+    workspace: navnotam
+    # How GeoServer itself reaches PostgreSQL. This can differ from the application's own JDBC URL.
+    db-host: ${GEOSERVER_DB_HOST:localhost}
+    db-port: ${GEOSERVER_DB_PORT:5433}
+    db-name: ${GEOSERVER_DB_NAME:navnotam}
+    db-schema: navnotam
+    # GeoServer's own database account, which can only read the published view (start.ps1 creates it). Without
+    # these two settings GeoServer uses the application's account.
+    db-user: ${GEOSERVER_DB_USER:${DB_USER:navnotam}}
+    db-password: ${GEOSERVER_DB_PASSWORD:${DB_PASSWORD}}
+  query:
+    max-page-size: 200
+    # Up to this many shapes are drawn in the browser. Beyond it, GeoServer draws them instead.
+    max-map-features: ${MAX_MAP_FEATURES:20000}
+    max-export-features: 100000

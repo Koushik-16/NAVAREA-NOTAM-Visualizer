@@ -1,0 +1,59 @@
+# Kept out of version control. Everything here is either rebuilt, downloaded, private, or too large for GitHub.
+
+# ---- Build output ----
+target/
+*.war
+*.war.original
+*.class
+
+# ---- Bundled programs, libraries and caches (scripts\dev-setup.ps1 and build.ps1 recreate them) ----
+# .dev holds Java, Maven, PostgreSQL + PostGIS, GeoServer, Python with its libraries, the Maven library cache
+# (.dev\m2repo) and the database itself (.dev\pgdata, with every account's password hash).
+.dev/
+.mvn/wrapper/maven-wrapper.jar
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+
+# ---- Secrets and passwords ----
+secrets/
+secrets.json
+passwords.json
+*.env
+!deploy/navnotam.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.jceks
+initial-admin-password.txt
+
+# ---- Maps (tens of gigabytes; copied into maps\ separately). The empty folder is kept. ----
+maps/*
+!maps/.gitkeep
+*.mbtiles
+*.mbtiles-shm
+*.mbtiles-wal
+*.pmtiles
+
+# ---- Warning files and their kept originals (data, not code). The empty folder is kept. ----
+warning-files/*
+!warning-files/.gitkeep
+
+# ---- Backups, logs and leftovers ----
+backups/
+*.dump
+*.backup
+*.log
+*.old
+*.tmp
+*.part
+
+# ---- Editors and operating system ----
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+desktop.ini

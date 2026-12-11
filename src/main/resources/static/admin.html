@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="same-origin">
+    <title>Administration</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="css/admin.css">
+    <script src="js/theme.js"></script>
+</head>
+<body>
+<header class="bar">
+    <div>
+        <strong>Administration</strong>
+        <nav class="sections" aria-label="Sections">
+            <button type="button" class="section-btn on" data-section="database">Database</button>
+            <button type="button" class="section-btn" data-section="users">Users</button>
+            <button type="button" class="section-btn" data-section="log">Security log</button>
+        </nav>
+    </div>
+    <span id="summary" class="muted"></span>
+    <span class="account">
+        <span id="whoami" class="muted"></span>
+        <button type="button" class="plain" id="themeBtn" title="Switch light or dark theme">Light / dark</button>
+        <button type="button" class="plain" id="logout">Sign out</button>
+        <a class="back" href="./">Back to the map</a>
+    </span>
+</header>
+
+<div class="layout" id="section-database">
+    <nav class="tables" aria-label="Tables">
+        <h2>Tables and views <span class="tag">Read only</span></h2>
+        <div id="tableList"></div>
+    </nav>
+    <main class="content">
+        <div class="head">
+            <h1 id="tableName"></h1>
+            <div class="tabs" role="tablist">
+                <button type="button" class="tab on" data-tab="data" role="tab">Rows</button>
+                <button type="button" class="tab" data-tab="columns" role="tab">Columns</button>
+                <button type="button" class="tab" data-tab="keys" role="tab">Indexes and constraints</button>
+            </div>
+        </div>
+
+        <section id="tab-data" class="pane">
+            <div class="tools">
+                <select id="filterColumn" aria-label="Column to search"></select>
+                <input id="filterText" type="search" placeholder="Search rows" aria-label="Search rows">
+                <span id="rowInfo" class="muted"></span>
+                <span class="pager">
+                    <select id="pageSize" aria-label="Rows per page">
+                        <option>25</option><option selected>50</option><option>100</option><option>200</option>
+                    </select>
+                    <button type="button" id="prev">Previous</button>
+                    <button type="button" id="next">Next</button>
+                </span>
+            </div>
+            <div class="scroll"><table id="rows"></table></div>
+        </section>
+
+        <section id="tab-columns" class="pane" hidden>
+            <div class="scroll"><table id="columns"></table></div>
+        </section>
+
+        <section id="tab-keys" class="pane" hidden>
+            <div class="scroll padded" id="keys"></div>
+        </section>
+    </main>
+</div>
+
+<main class="page" id="section-users" hidden>
+    <section class="panel">
+        <h2>New user</h2>
+        <p class="muted">Give the user name and password to the person. They choose their own password when they first sign in.</p>
+        <form id="createForm" class="form-row" autocomplete="off">
+            <label>User name
+                <input id="newUsername" type="text" required minlength="3" maxlength="32" pattern="[a-z0-9][a-z0-9._\-]{2,31}"
+                       autocapitalize="none" spellcheck="false" title="3 to 32 lower-case letters, digits, dots, hyphens and underscores">
+            </label>
+            <label>Role
+                <select id="newRole">
+                    <option value="USER">User: views warnings and reads files, stores nothing</option>
+                    <option value="ADMIN">Administrator: also stores files, manages users</option>
+                </select>
+            </label>
+            <label>Starting password
+                <span class="with-button">
+                    <input id="newPassword" type="text" required minlength="12" maxlength="64" autocomplete="new-password" spellcheck="false">
+                    <button type="button" id="generateNew">Generate</button>
+                </span>
+            </label>
+            <button type="submit" class="primary">Create user</button>
+        </form>
+        <p class="muted">Passwords: 12 to 64 characters, with a capital letter, a small letter, a number and a special character such as - or !. Generate makes one that fits.</p>
+        <p class="error-inline" id="createError" role="alert" hidden></p>
+    </section>
+    <section class="panel">
+        <h2>Users</h2>
+        <div class="scroll-x"><table id="users"></table></div>
+    </section>
+</main>
+
+<main class="page" id="section-log" hidden>
+    <section class="panel">
+        <h2>Security log</h2>
+        <p class="muted">Sign-ins, failed attempts, lockouts, account changes and database updates, newest first.</p>
+        <div class="scroll-x"><table id="log"></table></div>
+        <button type="button" id="moreLog">Show older</button>
+    </section>
+</main>
+
+<dialog id="cellDialog">
+    <div class="dialog-head">
+        <h2 id="cellTitle"></h2>
+        <button type="button" id="cellClose">Close</button>
+    </div>
+    <pre id="cellText"></pre>
+</dialog>
+
+<dialog id="resetDialog">
+    <form id="resetForm" class="dialog-form">
+        <h2 id="resetTitle">New password</h2>
+        <p class="muted">The user must choose their own password at the next sign-in, and is signed out everywhere now.
+            12 to 64 characters, with a capital letter, a small letter, a number and a special character.</p>
+        <span class="with-button">
+            <input id="resetPassword" type="text" required minlength="12" maxlength="64" autocomplete="new-password" spellcheck="false" aria-label="New password">
+            <button type="button" id="generateReset">Generate</button>
+        </span>
+        <p class="error-inline" id="resetError" role="alert" hidden></p>
+        <div class="buttons">
+            <button type="submit" class="primary">Set password</button>
+            <button type="button" id="resetCancel">Cancel</button>
+        </div>
+    </form>
+</dialog>
+
+<div id="error" class="error" hidden></div>
+<script src="js/admin.js"></script>
+</body>
+</html>
