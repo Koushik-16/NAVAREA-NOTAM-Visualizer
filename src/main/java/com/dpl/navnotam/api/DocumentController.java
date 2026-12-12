@@ -1,6 +1,6 @@
 package com.dpl.navnotam.api;
 
-import com.dpl.navnotam.geoserver.MapLayerSync;
+import com.dpl.navnotam.ingest.AfterStore;
 import com.dpl.navnotam.ingest.IngestResult;
 import com.dpl.navnotam.ingest.IngestService;
 import com.dpl.navnotam.ingest.OriginalFileStore;
@@ -57,16 +57,16 @@ public class DocumentController {
     /** Reading files is the heaviest work here. Only this many run at once, so a burst cannot starve the server. */
     private final Semaphore fileWork = new Semaphore(Math.max(2, Runtime.getRuntime().availableProcessors() / 2), true);
 
-    private final MapLayerSync mapLayer;
+    private final AfterStore afterStore;
 
     public DocumentController(IngestService ingest, WarningQueryService queries, WarningParser parser, OriginalFileStore originals,
-                              AuditLog audit, MapLayerSync mapLayer) {
+                              AuditLog audit, AfterStore afterStore) {
         this.ingest = ingest;
         this.queries = queries;
         this.parser = parser;
         this.originals = originals;
         this.audit = audit;
-        this.mapLayer = mapLayer;
+        this.afterStore = afterStore;
     }
 
     /**
@@ -110,9 +110,9 @@ public class DocumentController {
                 }
             });
         }
-        // New or changed shapes: bring the GeoServer map layer up to date now, and say whether it is.
+        // New or changed shapes: bring the GeoServer map layer up to date now, say whether it is, and check the watches.
         if (results.stream().anyMatch(r -> r.status() == IngestResult.Status.INGESTED && r.created() + r.updated() > 0)) {
-            String layer = mapLayer.afterStore().name();
+            String layer = afterStore.run();
             results.replaceAll(r -> r.status() == IngestResult.Status.INGESTED ? r.withMapLayer(layer) : r);
         }
         return results;

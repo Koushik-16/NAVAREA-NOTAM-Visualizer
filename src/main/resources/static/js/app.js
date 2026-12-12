@@ -19,8 +19,9 @@
         dateMode: '', date: '', from: '', to: '', q: '', withinView: false, sort: 'recent',
         nextCursor: null, loading: false, selectedId: null, countryNames: {}, wms: false, measuring: false,
         facets: null, docCursor: null, plotted: [], maps: [], activeMapId: null, defaultMap: null, maxMapBytes: 0,
-        hiddenWarnings: [], hiddenAreas: [], onlyWarning: null, showAll: false, uploadWarnings: []
+        hiddenWarnings: [], hiddenAreas: [], onlyWarning: null, showAll: false, uploadWarnings: [], at: ''
     };
+    var filterHooks = [];
 
     var $ = function (id) { return document.getElementById(id); };
 
@@ -226,6 +227,7 @@
             if (state.to) { p.set('to', state.to); }
         }
         if (state.q.trim()) { p.set('q', state.q.trim()); }
+        if (state.at) { p.set('at', state.at); }
         return p;
     }
 
@@ -242,7 +244,7 @@
     function writeHash() {
         var p = new URLSearchParams();
         var f = filterParams();
-        ['type', 'country', 'severity', 'status', 'category', 'q'].forEach(function (key) {
+        ['type', 'country', 'severity', 'status', 'category', 'q', 'at'].forEach(function (key) {
             if (f.get(key)) { p.set(key, f.get(key)); }
         });
         if (state.dateMode) { p.set('mode', state.dateMode); }
@@ -271,6 +273,7 @@
         state.dateMode = p.get('mode') || (state.date ? 'on' : (state.from || state.to ? 'range' : ''));
         state.q = p.get('q') || '';
         state.sort = p.get('sort') || 'recent';
+        state.at = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?Z$/.test(p.get('at') || '') ? p.get('at') : '';
         ['page', 'route'].forEach(function (key) { if (p.get(key)) { hashExtras[key] = p.get(key); } });
     }
 
@@ -382,6 +385,7 @@
         if (state.dateMode === 'range' && (state.from || state.to)) { dateLabel = (state.from || '…') + ' to ' + (state.to || '…'); }
         if (dateLabel) { items.push([dateLabel, function () { state.dateMode = ''; syncControls(); applyFilters(); }]); }
         if (state.q.trim()) { items.push(['"' + state.q.trim() + '"', function () { state.q = ''; syncControls(); applyFilters(); }]); }
+        if (state.at) { items.push(['In force at ' + formatUtc(state.at), function () { setTimeAt(''); }]); }
         if (state.withinView) { items.push(['In map view', function () { state.withinView = false; syncControls(); applyFilters(); }]); }
         return items;
     }
@@ -532,10 +536,18 @@
         loadFacets();
         refreshWarningLayer();
         updateExportLinks();
+        filterHooks.forEach(function (hook) { hook(); });
+    }
+
+    /** The time slider: warnings in force at one moment (UTC, ISO text), or '' for no such filter. */
+    function setTimeAt(iso) {
+        if (state.at === iso) { return; }
+        state.at = iso;
+        applyFilters();
     }
 
     function clearFilters() {
-        Object.assign(state, { showAll: false, uploadWarnings: [], type: '', countries: [], severities: [], statuses: [], categories: [], dateMode: '', date: '', from: '', to: '', q: '', withinView: false });
+        Object.assign(state, { showAll: false, uploadWarnings: [], type: '', countries: [], severities: [], statuses: [], categories: [], dateMode: '', date: '', from: '', to: '', q: '', withinView: false, at: '' });
         $('countrySearch').value = '';
         syncControls();
         applyFilters();
@@ -552,6 +564,7 @@
         $('exportXlsx').href = API + 'warnings/export.xlsx' + (query ? '?' + query : '');
         $('exportCsv').href = API + 'warnings/export.csv' + (query ? '?' + query : '');
         $('exportGeoJson').href = API + 'warnings/export.geojson' + (query ? '?' + query : '');
+        $('exportS124').href = API + 'warnings/export.s124.gml' + (query ? '?' + query : '');
     }
 
     // ---- Dates and coordinates ----
@@ -1410,7 +1423,7 @@
             mapBounds: p.get('mapBounds') || '', onlyWarning: p.get('onlyWarning') || '', onlyWarnings: p.get('onlyWarnings') || '', hideWarnings: p.get('hideWarnings') || '', hideAreas: p.get('hideAreas') || '',
             type: p.get('type') || '', country: p.get('country') || '', severity: p.get('severity') || '',
             status: p.get('status') || '', category: p.get('category') || '', date: p.get('date') || '',
-            from: p.get('from') || '', to: p.get('to') || '', q: p.get('q') || ''
+            from: p.get('from') || '', to: p.get('to') || '', q: p.get('q') || '', at: p.get('at') || ''
         };
     }
 
@@ -2220,7 +2233,7 @@
     }
 
     /** Files that can hold warnings, by name. Inside a folder, anything else is passed over and counted. */
-    var DOCUMENT_FILE = /\.(pdf|docx|txt|text|msg|notam|navtex|nav|tlx)$/i;
+    var DOCUMENT_FILE = /\.(pdf|docx|txt|text|msg|notam|navtex|nav|tlx|xml|gml|png|jpe?g|tiff?)$/i;
     var MAX_FOLDER_FILES = 2000;
 
     function pathOf(file) {
@@ -2241,7 +2254,7 @@
         var usable = all.filter(function (file) { return !hidden(file) && DOCUMENT_FILE.test(file.name); });
         var skipped = all.length - usable.length;
         if (!usable.length) {
-            toast('This folder holds no PDF, DOCX or text files' + (all.length ? ' (' + all.length + ' other files).' : '.'), 'error');
+            toast('This folder holds no warning files (PDF, DOCX, text, S-124 or scanned pictures)' + (all.length ? ' (' + all.length + ' other files).' : '.'), 'error');
             return;
         }
         usable.sort(function (a, b) { return pathOf(a).localeCompare(pathOf(b), undefined, { numeric: true, sensitivity: 'base' }); });
@@ -2574,8 +2587,8 @@
         $('userRole').textContent = state.isAdmin ? 'Administrator' : 'User';
         document.querySelectorAll('[data-admin]').forEach(function (node) { node.hidden = !state.isAdmin; });
         $('dropHint').textContent = state.isAdmin
-            ? 'PDF, DOCX or text, up to 50 MB each. Files are read and shown first; you then choose whether to save them to the database. Repeats are never stored twice.'
-            : 'PDF, DOCX or text, up to 50 MB each. Files are read and shown on the map only. Nothing is stored.';
+            ? 'PDF (also scanned), DOCX, text, S-124 GML or scanned pictures, up to 50 MB each. Files are read and shown first; you then choose whether to save them to the database. Repeats are never stored twice.'
+            : 'PDF (also scanned), DOCX, text, S-124 GML or scanned pictures, up to 50 MB each. Files are read and shown on the map only. Nothing is stored.';
     }
 
     function signOut() {
@@ -3236,7 +3249,17 @@
             onPageShown: function (hook) { pageHooks.push(hook); },
             setHashParam: setHashParam,
             hashParam: function (key) { return hashExtras[key] || null; },
-            currentPage: function () { return state.page || 'warnings'; }
+            currentPage: function () { return state.page || 'warnings'; },
+            filterParams: function () { return addExclusions(filterParams()); },
+            exportParams: function () { return listParams(); },
+            filterText: function () { return activeFilterList().map(function (item) { return item[0]; }).join(', '); },
+            warningsShown: warningsOnMap,
+            onFiltersApplied: function (hook) { filterHooks.push(hook); },
+            setTimeAt: setTimeAt,
+            timeAt: function () { return state.at; },
+            maps: function () { return state.maps.slice(); },
+            activeMap: function () { return state.maps.filter(function (m) { return m.id === state.activeMapId; })[0] || null; },
+            refreshWarnings: applyFilters
         };
         document.dispatchEvent(new CustomEvent('navapp:ready'));
     }

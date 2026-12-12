@@ -4,11 +4,12 @@
 
 A web application that reads NAVAREA and NOTAM documents, stores each distinct warning once in PostgreSQL, and shows them on an offline OpenLayers map, with the warning layer published through GeoServer.
 
-**Stack:** Java 21 or Java 25, Spring Boot 4.2, Maven, PostgreSQL + PostGIS, GeoServer, OpenLayers, plain HTML, CSS and JavaScript.
+**Stack:** Java 17 or newer (the installed JDK), Spring Boot 4.2, Maven, PostgreSQL + PostGIS, GeoServer, OpenLayers, plain HTML, CSS and JavaScript.
 
 ## What it does
 
-- **Ingests PDF, DOCX and text** by upload or drag and drop. Extraction and storage are automatic. The file type comes from its contents, not its name.
+- **Ingests PDF, DOCX, text and IHO S-124 GML** by upload or drag and drop, and **scanned PDFs and pictures** (PNG, JPEG, TIFF) through text recognition (OCR, Tesseract). Extraction and storage are automatic. The file type comes from its contents, not its name.
+- **Imports on its own, without a network:** files copied into the `inbox` folder, and messages from a NAVTEX receiver on a serial port or TCP.
 - **Stores nothing twice.** See [How duplicates are handled](#how-duplicates-are-handled).
 - **Gives every warning an end.** A warning whose file states no end is taken to last one month from its start. That end is marked "(estimated)" in its details and in exports. Permanent (PERM) NOTAMs stay open, and a later file that states the real end replaces the estimate.
 - **Filters** by country, date, date range, severity, NAVAREA/NOTAM, status, category, free text and map view. Filtered views live in the URL, so they can be bookmarked.
@@ -16,7 +17,13 @@ A web application that reads NAVAREA and NOTAM documents, stores each distinct w
   - All 21 NAVAREAs, HYDROLANT/HYDROPAC/HYDROARC, coastal and NAVTEX messages
   - ICAO-format NOTAMs, FAA domestic NOTAMs and AIS office NOTAM summaries
   - 21,998 ICAO aerodromes, which give aerodrome-only NOTAMs a map position and a country
-- **Works fully offline.** OpenLayers and all reference data are bundled, and the browser makes no external requests.
+- **Plans around warnings:** the route planner finds a way round the warning areas in force when the ship would pass.
+- **Alerts:** watch an area or a saved route, and new or changed warnings there appear under the bell.
+- **Time slider:** the warnings in force at one moment, played forward hour by hour.
+- **3D globe** of the whole world with land heights and sea depths (ETOPO1), NOTAM airspace as 3D volumes. South Asia in 90 m detail (Copernicus DEM), and any elevation file of your own (GeoTIFF, SRTM .hgt, USGS .dem, ASCII grid, BIL) can be added from the admin page.
+- **AIS ships** from a local receiver, flagged when inside a warning area, and **weather** (wind, waves, pressure, temperature) from GRIB2 forecast files.
+- **Briefing PDF** of the filtered warnings with the chart, and **S-124 export** for ECDIS.
+- **Works fully offline.** OpenLayers, CesiumJS, the terrain and all reference data are local, and the browser makes no external requests.
 
 ### Supported coordinate formats
 
@@ -25,8 +32,8 @@ A web application that reads NAVAREA and NOTAM documents, stores each distinct w
 | Dashed | `21-20.83N 090-34E`, `24-24-30N 066-42.00 E` |
 | Compact | `130419N 0794118E`, `152231N0734947E`, `125936.1N0801014.5E`, `1304N07925E` |
 | Decimal | `12.345N 67.890E`, `12.34567, -67.89012`, `LAT: 12.5 LON: 67.25` |
-| Symbols and words | `12°34'56"N 067°12'30"E`, `12 DEG 34 MIN 56 SEC N ...`, `12D34M56SN ...` |
-| Hemisphere first | `N12 34 56 E067 12 30`, `N1234.5 E06712.5`, `S33°52'08" E151°12'33"` |
+| Symbols and words | `12Â°34'56"N 067Â°12'30"E`, `12 DEG 34 MIN 56 SEC N ...`, `12D34M56SN ...` |
+| Hemisphere first | `N12 34 56 E067 12 30`, `N1234.5 E06712.5`, `S33Â°52'08" E151Â°12'33"` |
 | Military grid | MGRS/USNG `44PMV2093846395`, polar MGRS/UPS `ZAH1234567890`, UTM `44P 420938E 1446395N`, `GEOREF MKQG 5250`, `GARS 361HN15` |
 
 Shapes keep their published vertex order. Circles, arcs, bounding ranges (`16-44N TO 16-54N AND 070-41E TO 070-56E`), multiple rings and antimeridian crossings are all handled.
@@ -58,6 +65,63 @@ powershell -ExecutionPolicy Bypass -File start.ps1
 `start.ps1` starts PostgreSQL and GeoServer, starts the application and opens <http://localhost:8095/navnotam/>. Press Ctrl+C to stop the application. `scripts\dev-stop.ps1` also stops PostgreSQL and GeoServer, and your data is kept in `.dev\pgdata`.
 
 **First sign-in.** On its first start the application creates the administrator account `admin` with a one-time password. `start.ps1` shows it in its window, and it is also in `%USERPROFILE%\.navnotam\initial-admin-password.txt`, readable only by your Windows account. Sign in with it and choose your own password; the file is then deleted.
+
+## Offline feeds, 3D globe and weather
+
+These need no network. Their settings are in `devices.ini` next to `ports.ini`; change a value and restart.
+
+| Feature | How to use it |
+|---|---|
+| Inbox folder | Copy warning files (any accepted type) into `inbox\`. Every 15 seconds, files that have stopped changing are read and stored, then moved to `inbox\done\<date>\`, or to `inbox\failed\<date>\` with a `.reason.txt`. |
+| NAVTEX receiver | `NAVTEX_SERIAL_PORT=COM3` and `NAVTEX_BAUD`, or `NAVTEX_TCP=host:port`. Each `ZCZC … NNNN` message is stored as it arrives. `NAVTEX_SUBJECTS` (default `ABCDL`) chooses which subject letters are kept, so forecasts and "no message" broadcasts are not stored. |
+| AIS receiver | `AIS_TCP=host:port` in `devices.ini`, or `AIS_UDP_PORT` in `ports.ini` (this one listens on the network). Ships appear under Layers, AIS ships; one inside a warning area in force is drawn in red. Nothing is stored. |
+| OCR | Scanned PDFs and pictures are read with Tesseract. The English language data is `.dev\tessdata\eng.traineddata` (`scripts\dev-setup.ps1` downloads it). |
+| Weather | Copy GRIB2 files into `weather\`: GFS, ECMWF open data or WAVEWATCH III, with 10 m wind, gusts, sea-level pressure, 2 m temperature, wave height, period and direction. They appear under Layers, Weather. Download them on a computer with a network, for example from NOAA NOMADS (`filter_gfs_0p25.pl`, `filter_gfswave.pl`) for your area. |
+| 3D globe | The globe button on the map. Terrain is `maps\terrain\*.dem` with its `.json`, finest first: see *Terrain for the 3D globe* below. The picture draped over it is a raster `.mbtiles` map, or the built-in Natural Earth picture. |
+
+### Terrain for the 3D globe
+
+Each place on the globe takes its height from the finest grid that covers it. As installed:
+
+| Grids | Detail | Covers | Disk |
+|---|---|---|---|
+| `world` | ETOPO1, 2 arc-minutes (about 3.7 km), land and sea floor | whole world | 117 MB |
+| `south-asia` | ETOPO1, 1 arc-minute (about 1.8 km), land and sea floor | 55–105° E, 5° S–40° N | 16 MB |
+| `etopo15-*` | ETOPO 2022, 15 arc-seconds (about 450 m), land and sea floor | 45–105° E, 15° S–45° N | 16 tiles, 415 MB |
+| `cop90-*` | Copernicus DEM GLO-90, 3 arc-seconds (about 90 m), land | 60–98° E, 5–37° N (South Asia) | 768 tiles, about 2.2 GB |
+| `cop30-*` | Copernicus DEM GLO-30, 1 arc-second (about 30 m), land | Mumbai to Goa coast; Everest | 7 tiles, 180 MB |
+
+Copernicus is land only (its sea is at 0 m): at sea the globe shows the depths of the next finer grid that has them.
+
+**Adding elevation files of your own.** **Admin → Terrain → Choose files → Send**, or copy the files into `maps\terrain\import\` (sets too large to send, or many files). They are converted in the background within a minute, appear in the list with their area, point spacing and heights, and are on the globe the next time it is opened. A file that cannot be read goes to `maps\terrain\import\failed\` with a `.reason.txt`; the list shows the reason too. A grid can be deleted from the same page. Files read:
+
+| Format | Files | Notes |
+|---|---|---|
+| GeoTIFF | `.tif`, `.tiff` | Longitude/latitude (EPSG:4326 and the like), or UTM in WGS 84, NAD83, ETRS89, NAD27 or WGS 72 (converted to longitude/latitude). Integer or floating-point heights; uncompressed, LZW, Deflate or PackBits; strips or tiles; BigTIFF. Position inside the file, or a `.tfw` world file beside it. The `GDAL_NODATA` value is honoured. |
+| SRTM | `.hgt` | 1 or 3 arc-seconds; the position comes from the name (`N27E086.hgt`). |
+| USGS DEM | `.dem` | The old 1024-character-record format, geographic or UTM. |
+| ESRI ASCII grid | `.asc` | With a `.prj` beside it for UTM. |
+| BIL, GTOPO30 | `.bil` or `.dem` with its `.hdr` | Send the `.hdr` with it, or both in a `.zip`. |
+| Zip | `.zip` | Any of the above, with their companions. |
+
+Other map projections (Lambert, a national grid): convert to longitude/latitude first, for example `gdalwarp -t_srs EPSG:4326 in.tif out.tif` (GDAL, free). NAD27 heights are placed as if WGS 84, which places them some tens to a few hundred metres off in North America; datums elsewhere are taken as given. Heights beyond ±20 000 m are treated as missing. Upload size is limited by `TERRAIN_MAX_UPLOAD_MB` in `devices.ini` (4096 MB). A `.json` beside a file, with the same name, can give its `name`, `source`, `license`, `credit` (shown on the globe) and `landOnly` (true for a land model whose sea is at 0).
+
+**Downloading more.** `python.bat scripts\get-dem.py` downloads free elevation tiles for an area into the import folder, skips what is there already and continues interrupted downloads when run again:
+
+```
+python.bat scripts\get-dem.py cop90                  Copernicus GLO-90, South Asia (about 3.3 GB)
+python.bat scripts\get-dem.py cop30 72 15 74 19      Copernicus GLO-30 for an area: west south east north (about 8 MB a tile)
+python.bat scripts\get-dem.py etopo15 45 -15 105 45  ETOPO 2022, 15 arc-seconds, land and sea floor
+python.bat scripts\get-dem.py cop30 60 5 98 37 --list    count tiles and size only (GLO-30 for all South Asia: about 31 GB)
+```
+
+On a computer without the internet, run it elsewhere with `--to D:\dem` and copy that folder's files into `maps\terrain\import\`. `scripts\get-terrain.py` remakes the ETOPO1 grids.
+
+**Licences.** ETOPO1 and ETOPO 2022: NOAA National Centers for Environmental Information, public domain. Copernicus DEM: © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. It is free to use, also commercially, with that notice; the globe shows it in its credits, taken from the `credit` of each grid in use.
+
+**What the 3D globe needs.** A browser with WebGL 2: Chrome or Edge 100 or newer. Any graphics card from the last ten years works, including those built into the processor (Intel UHD/Iris, AMD Radeon graphics). A separate card (NVIDIA GeForce or AMD Radeon with 2 GB or more) makes it smooth with many warnings and height exaggeration. Without a graphics card the browser draws in software: it works, slowly. 8 GB of memory or more is advised. On the server, the terrain as installed takes about 3 GB of disk and is read through the operating system's file cache, so it adds little memory; a grid is opened once and its tiles are made on request.
+
+**Libraries.** CesiumJS 1.148 (Apache 2.0, in `src\main\resources\static\vendor\cesium`, downloaded by `dev-setup.ps1`), Tess4J 5.22 with Tesseract (Apache 2.0), jSerialComm 2.11 (Apache 2.0 / LGPL 3), and a GRIB2 reader written for this application. Terrain: ETOPO1 and ETOPO 2022 (NOAA, public domain) and Copernicus DEM (see *Terrain for the 3D globe*).
 
 ## Accounts and security
 
@@ -91,7 +155,7 @@ Everything needs an account, except the sign-in page. Administrators create the 
 | Stolen or fixed sessions | The session id changes at sign-in and at a password change. The cookie is `HttpOnly` and `SameSite=Strict`, carried by cookie only (never in addresses), and marked `Secure` over HTTPS. Sessions end after 30 idle minutes, after 12 hours however active (so a stolen cookie cannot be kept alive), and at sign-out. Sessions are stored in the database (`auth.spring_session`), out of the database view's reach. |
 | Weak passwords | The composition and length rules above, checked on the server for every new password; the page only helps. Generated starting passwords always meet them. |
 | Cross-site request forgery | Every change needs a token from a cookie that pages on other sites cannot read, as well as `SameSite=Strict`. |
-| Cross-site scripting | Pages put all text in as text, never as markup. A strict Content Security Policy allows only this application's own scripts and styles, nothing inline. Stored web addresses become links only if they are `http` or `https`, and originals always download as files. |
+| Cross-site scripting | Pages put all text in as text, never as markup. A strict Content Security Policy allows only this application's own scripts and styles, nothing inline and no `eval`. The one addition is `'wasm-unsafe-eval'`, which lets the 3D globe compile its WebAssembly decoders; it does not allow JavaScript `eval`. Stored web addresses become links only if they are `http` or `https`, and originals always download as files. |
 | Clickjacking and data leaks | `frame-ancestors 'none'` and `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: same-origin`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, a `Permissions-Policy` that turns off camera, microphone and location, and HSTS over HTTPS. |
 | Doing more than allowed | Every request is checked against the table above, and administrator actions are checked a second time on the server method itself. Any other method or path is refused. |
 | SQL and CQL injection | Every value is bound as a parameter or checked against a closed list; table and column names are matched against the schema. |
@@ -121,7 +185,7 @@ Everything needs an account, except the sign-in page. Administrators create the 
 
 ### Graphics card drawing
 
-The base map, warnings and plotted shapes are drawn on the viewer's graphics card with WebGL, so panning and zooming do not wait for the server. The bottom bar names the card in use. Text labels (edge lengths, km², measurements) are still drawn on an ordinary canvas, because WebGL layers cannot draw text.
+The base map, warnings and plotted shapes are drawn on the viewer's graphics card with WebGL, so panning and zooming do not wait for the server. The bottom bar names the card in use. Text labels (edge lengths, kmÂ², measurements) are still drawn on an ordinary canvas, because WebGL layers cannot draw text.
 
 - **Which graphics chip:** a web page cannot choose the chip on Windows. `start.ps1` opens Chrome in its own window on the chip Windows rates as high performance. If Chrome is missing it uses Edge, then the default browser. Anyone opening the address in an ordinary browser gets the chip Windows gives that browser, which can be changed for it in Windows Settings > System > Display > Graphics.
 - **More than `MAX_MAP_FEATURES` shapes:** GeoServer draws the warning layer for that query, so nothing is left out.
@@ -138,7 +202,7 @@ When something fails, the map moves to the next way of drawing and the bottom ba
 
 ### Using another map
 
-Open **Layers** on the map and pick a map from the list. **One map shows at a time.** To use a new file, choose **Load a new map…** or drop a `.mbtiles` file anywhere on the page: it is copied to the server's maps folder, added to the list and loaded in place of the current map. Each browser remembers its choice, and the file named by `MBTILES_PATH` is what new visitors see.
+Open **Layers** on the map and pick a map from the list. **One map shows at a time.** To use a new file, choose **Load a new mapâ€¦** or drop a `.mbtiles` file anywhere on the page: it is copied to the server's maps folder, added to the list and loaded in place of the current map. Each browser remembers its choice, and the file named by `MBTILES_PATH` is what new visitors see.
 
 **Every map opens at zoom 2, centred on its own area**, both when the page starts and when a map is picked. The Home button returns there, and **Zoom to this map** under Layers fits the whole map instead. A map covering a small area shows at zoom 2 even when its own lowest zoom is higher. A large one appears once you zoom in, and the map says so.
 
@@ -153,7 +217,7 @@ Only warnings inside the loaded map's area are drawn. Others stay in the result 
 | **Tile folder** `z/x/y.png`, `.jpg`, `.webp`, `.pbf` | Both | As written by QGIS "Generate XYZ tiles (Directory)", gdal2tiles, mb-util or tippecanoe. XYZ rows by default; TMS when `metadata.json` says `"scheme": "tms"` or a gdal2tiles `tilemapresource.xml` is present. High-DPI tiles named `y@2x.png` are read too |
 | **A single picture** `.png`/`.jpg` with its world file (`.pgw`, `.jgw` or `.wld`) | Raster | North-up, in degrees (EPSG:4326) or Web Mercator metres (EPSG:3857). Shown whole, so up to 120 megapixels; cut larger ones into tiles with QGIS |
 
-Any zoom range (0–30) and any tile size or DPI (256, 512, 1024 px) is read from the map itself. Vector tiles in the OpenMapTiles schema get the full style; vector maps with other layer names are drawn plainly by geometry (areas, lines, points with names). **Not map files:** an OpenStreetMap data extract (`.osm.pbf`) is raw data, not tiles; turn it into vector tiles first, for example `java -jar planetiler.jar --osm-path=region.osm.pbf --output=region.pmtiles`, or load it in QGIS and export tiles. GeoTIFF and GeoPackage are likewise exported from QGIS as tiles or as a PNG/JPEG with a world file.
+Any zoom range (0â€“30) and any tile size or DPI (256, 512, 1024 px) is read from the map itself. Vector tiles in the OpenMapTiles schema get the full style; vector maps with other layer names are drawn plainly by geometry (areas, lines, points with names). **Not map files:** an OpenStreetMap data extract (`.osm.pbf`) is raw data, not tiles; turn it into vector tiles first, for example `java -jar planetiler.jar --osm-path=region.osm.pbf --output=region.pmtiles`, or load it in QGIS and export tiles. GeoTIFF and GeoPackage are likewise exported from QGIS as tiles or as a PNG/JPEG with a world file.
 
 - **Any raster map works.** Zoom range, tile size (256, 512, 1024 px and so on), format (JPEG, PNG, WebP, GIF), coverage and row order (TMS or XYZ) are read from the file, so no settings are needed. Bounds that claim the whole world or miss the tiles are replaced by measured coverage, and XYZ rows written without saying so are detected.
 - **A map shows only what it holds.** It is clipped to its real area, and small holes inside are filled from coarser tiles. Layers lists each file's real coverage, so an export that stopped early is easy to spot.
@@ -168,11 +232,13 @@ Any zoom range (0–30) and any tile size or DPI (256, 512, 1024 px) is read fro
 
 ### Administration
 
-**Admin** in the top bar, for administrators only, has three parts:
+**Admin** in the top bar, for administrators only, has five parts:
 
 - **Database:** a read-only view of every table and view of the warning data: rows with sorting, search and paging, then columns with types, keys and defaults, then indexes and constraints. PostgreSQL itself refuses writes from it, as every query runs in a read-only transaction, and no SQL can be typed in. Accounts and the security log are kept in a separate schema and never appear here.
 - **Users:** see *Accounts and security*.
 - **Security log:** newest first, with older pages on request.
+- **Feeds:** the status of the NAVTEX and AIS receivers, the inbox, OCR, weather and terrain.
+- **Terrain:** the elevation grids of the 3D globe; add elevation files, see what was imported or why not, delete a grid.
 
 ### What the map shows
 
@@ -180,11 +246,11 @@ The map opens with imagery only. Warnings appear when you filter or search, when
 
 ### Switching warnings on and off
 
-The eye on each result switches that warning on or off on the map. In its details, each area (A, B, C…) has its own tick box, and **Only this** shows that warning alone. **Switch all back on** brings everything back. These choices stay in the browser, do not affect the list or exports, and do not change anyone else's view.
+The eye on each result switches that warning on or off on the map. In its details, each area (A, B, Câ€¦) has its own tick box, and **Only this** shows that warning alone. **Switch all back on** brings everything back. These choices stay in the browser, do not affect the list or exports, and do not change anyone else's view.
 
 ### Area of a polygon
 
-Each polygon and circle shows its area in km² in the warning's details and on the map, with a total for warnings that have several. It is calculated on the WGS84 ellipsoid by PostGIS, and is included in the CSV export. The Plot section shows the same for pasted coordinates.
+Each polygon and circle shows its area in kmÂ² in the warning's details and on the map, with a total for warnings that have several. It is calculated on the WGS84 ellipsoid by PostGIS, and is included in the CSV export. The Plot section shows the same for pasted coordinates.
 
 ### Original files
 
@@ -196,9 +262,10 @@ Every ingested file is kept unchanged in the originals folder (`ARCHIVE_DIR`, de
 
 ```powershell
 python scripts\import-sources.py pakistan india    # india also needs: pip install playwright
+python scripts\import-sources.py pakistan india --inbox    # on the application's computer: no sign-in needed
 ```
 
-Re-running is safe and picks up anything new. It names itself in its User-Agent, pauses between requests, and retries dropped connections.
+With `--inbox` the files go into the application's inbox folder (`INBOX_DIR` in `devices.ini`), one subfolder per source, and the running application reads them itself; the script waits and reports what was not stored. If one site is down, the others are still imported. Re-running is safe and picks up anything new. It names itself in its User-Agent, pauses between requests, and retries dropped connections.
 
 | Source | What the site offers | Stored as |
 |---|---|---|
@@ -226,7 +293,7 @@ sh build.sh               # Linux (Maven is fetched by ./mvnw); add --skip-tests
 
 It is a separate application with its own port, context path and database schema, so it shares nothing with applications already running. Use either method:
 
-- **Its own process (recommended).** Run `java -jar navnotam.war`, and put your existing reverse proxy in front of `/navnotam/`. This works whichever Java server is already hosted, as long as Java 21 or Java 25 is available.
+- **Its own process (recommended).** Run `java -jar navnotam.war`, and put your existing reverse proxy in front of `/navnotam/`. This works whichever Java server is already hosted, as long as Java 17 or newer is available.
 - **Inside an external Tomcat.** Copy the WAR to `webapps/`. **This needs Tomcat 11 or later**, because Spring Boot 4 requires Servlet 6.1. Tomcat 10 will not work.
 
 ### Supported systems
@@ -236,7 +303,7 @@ It is a separate application with its own port, context path and database schema
 | Server operating system | Windows 10, 11 and Server 2016+; Linux (any current distribution with glibc, e.g. Ubuntu 20.04+, RHEL/Rocky 8+, Debian 11+) | Pure Java; no Windows-only code. The one-time password file is owner-only on both (ACL on Windows, mode 600 on Linux). |
 | Java | 17 or newer (17, 21 and 25 LTS) | Developed on 21 |
 | PostgreSQL | 13 or newer (developed on 17.6) | Uses generated columns (12+), ranges, arrays, JSONB, `pg_trgm` |
-| PostGIS | 3.1 or newer (developed on 3.6.2) | Only long-standing functions: `ST_MakeValid`, `ST_DWithin`, `ST_AsGeoJSON`, `ST_Area`… |
+| PostGIS | 3.1 or newer (developed on 3.6.2) | Only long-standing functions: `ST_MakeValid`, `ST_DWithin`, `ST_AsGeoJSON`, `ST_Area`â€¦ |
 | GeoServer | 2.22 or newer (developed on 2.28.1); optional | Without it the browser draws the warnings |
 | Browsers | **Chrome 100 or newer, Edge 100 or newer** (April 2022 onwards) | Tested in a real Chromium 100. The page's own scripts are plain ES5; OpenLayers 10.6 needs Chrome 93; newer CSS (`color-mix`, `dvh`) has fallbacks |
 
@@ -258,7 +325,7 @@ The application can run as several identical instances behind a load balancer, a
 
 - **Sessions** are kept in PostgreSQL, so any instance can serve any request, and restarting or replacing an instance signs nobody out. Disabling an account or changing its password ends its sessions on every instance.
 - **Storing files** is serialised by a PostgreSQL lock, so two instances can never store the same warning twice.
-- **Health:** `GET /navnotam/api/health` answers `200` with `{"status":"UP","database":"UP","layerReady":…}`, or `503` when the database cannot be reached, so the load balancer stops sending requests to that instance.
+- **Health:** `GET /navnotam/api/health` answers `200` with `{"status":"UP","database":"UP","layerReady":â€¦}`, or `503` when the database cannot be reached, so the load balancer stops sending requests to that instance.
 - Put the maps and the originals folder (`MAPS_DIR`, `ARCHIVE_DIR`) on storage every instance can read, such as a network share.
 - The per-address sign-in limit and the per-person request limits are counted per instance. Account lockout after 5 wrong passwords is in the database and applies across instances.
 
@@ -360,11 +427,11 @@ The base map is served by the application rather than GeoServer, because reading
 
 ### Shapes follow great circles
 
-Every edge between two published positions, of a polygon or a line, is drawn and stored along the **great circle** between them, the shortest path over the Earth, with a point at least every 10 NM. On the Mercator map a long east–west edge therefore bows towards the pole, as it should; for an edge of 100 NM the difference from a straight line is about 250 m, for 1,000 NM about 13 NM. Circles are drawn with the great-circle destination formula. The exception is an area given as a band of latitudes and longitudes ("16-44N TO 16-54N AND 070-41E TO 070-56E"): its north and south edges are parallels by definition and stay so.
+Every edge between two published positions, of a polygon or a line, is drawn and stored along the **great circle** between them, the shortest path over the Earth, with a point at least every 10 NM. On the Mercator map a long eastâ€“west edge therefore bows towards the pole, as it should; for an edge of 100 NM the difference from a straight line is about 250 m, for 1,000 NM about 13 NM. Circles are drawn with the great-circle destination formula. The exception is an area given as a band of latitudes and longitudes ("16-44N TO 16-54N AND 070-41E TO 070-56E"): its north and south edges are parallels by definition and stay so.
 
 The published positions themselves are kept unchanged (`warning_area.vertices`) and are what the details panel lists and copies; edge lengths there are great-circle distances. Areas stored before this change were redrawn once by migration `V4`.
 
-**The ruler** draws each leg along its great circle and labels it with its length and initial true course, for example `75.26 NM  163.4°T`; the bar at the top shows the total.
+**The ruler** draws each leg along its great circle and labels it with its length and initial true course, for example `75.26 NM  163.4Â°T`; the bar at the top shows the total.
 
 ### Overlapping areas
 
@@ -411,7 +478,7 @@ Each warning has its issuer (the NAVAREA coordinator or the country of the ICAO 
 
 ## API
 
-All paths are relative to the context path. Filters shared by the warning endpoints: `type`, `country`, `severity`, `status`, `category` (comma-separated), `date`, `from`, `to` (any supported date format), `q`, `within=west,south,east,north`, `mapped`. Map endpoints (`gis/wms`, `geojson`, `at`, `extent`, `facets`) also take `mapBounds`, and all but `facets` take `hideWarnings`, `hideAreas` and `onlyWarning`.
+All paths are relative to the context path. Filters shared by the warning endpoints: `type`, `country`, `severity`, `status`, `category` (comma-separated), `date`, `from`, `to` (any supported date format), `at` (in force at that moment, the time slider), `q`, `within=west,south,east,north`, `mapped`. Map endpoints (`gis/wms`, `geojson`, `at`, `extent`, `facets`) also take `mapBounds`, and all but `facets` take `hideWarnings`, `hideAreas` and `onlyWarning`.
 
 | Method and path | Purpose |
 |---|---|
@@ -422,6 +489,15 @@ All paths are relative to the context path. Filters shared by the warning endpoi
 | `GET api/warnings/at?lon=&lat=&tolerance=` | Warnings at a point |
 | `GET api/warnings/geojson` | Map features, capped at `MAX_MAP_FEATURES` |
 | `GET api/warnings/export.xlsx`, `export.csv`, `export.geojson` | Downloads, capped at 100,000 |
+| `GET api/warnings/export.s124.gml` | IHO S-124 navigational warnings (NAVAREA, coastal and NAVTEX), capped at 20,000 |
+| `POST api/briefing` | Briefing PDF of the filtered warnings; multipart fields `chart` (PNG, optional), `title`, `filterText` |
+| `POST api/routes/avoid` | A way round the warnings: `{route, marginNm, minSeverity}`; returns the new waypoints, stores nothing |
+| `GET`, `POST api/watches`; `POST api/watches/{id}/enabled`; `DELETE api/watches/{id}` | Your watches (an area as GeoJSON, or a saved route) |
+| `GET api/alerts?unseen=&limit=`, `POST api/alerts/seen` (`{ids}`, empty for all) | Alerts from your watches |
+| `GET api/ais` | Ships heard by the AIS receiver |
+| `GET api/weather`, `GET api/weather/grid?layer=&time=&bbox=&max=` | Weather layers and times; values on a grid |
+| `GET api/terrain`, `GET api/terrain/{level}/{x}/{y}?v=` | Terrain grids, their `version` and `credits`; 65 x 65 heights (int16) per tile, geographic tiling. With the current `v`, a tile may be kept for a day. |
+| `GET api/admin/feeds` | **Administrators.** Status of the NAVTEX and AIS receivers, inbox, OCR, weather and terrain |
 | `POST api/documents/preview` | Read files (multipart field `files`) and say what storing them would do. Stores nothing. |
 | `POST api/documents?source=&sourceUrl=` | **Administrators.** Store files, multipart field `files`. `source` names the originals subfolder; `sourceUrl` must be http or https. |
 | `GET api/documents?q=`, `api/documents/{id}`, `api/documents/{id}/original` | Ingested documents, searchable by file name, their text, and the original file |
@@ -433,6 +509,7 @@ All paths are relative to the context path. Filters shared by the warning endpoi
 | `GET api/admin/database`, `.../tables/{table}`, `.../tables/{table}/rows` | **Administrators.** Read-only database view |
 | `GET`, `POST api/admin/users`; `POST .../users/{id}/password`, `/enabled`, `/role`, `/unlock`; `DELETE .../users/{id}` | **Administrators.** Accounts |
 | `GET api/admin/audit?limit=&before=` | **Administrators.** Security log |
+| `GET api/admin/terrain`; `PUT api/admin/terrain/files?name=` (the file as the request body); `POST .../terrain/scan`; `DELETE .../terrain/grids/{id}` | **Administrators.** Terrain grids and elevation file import |
 | `POST api/auth/login` (form fields `username`, `password`), `POST api/auth/logout` | Sign in and out |
 | `GET api/auth/me`, `POST api/auth/password` | Who is signed in; change your own password (`currentPassword`, `newPassword`) |
 | `GET api/config` | Service status and country list |

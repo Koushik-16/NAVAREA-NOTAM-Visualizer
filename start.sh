@@ -7,7 +7,7 @@
 # Settings come from the environment, or from a navnotam.env file OUTSIDE the project folder (see
 # deploy/navnotam.env.example): $NAVNOTAM_ENV if set, else ~/.config/navnotam/navnotam.env, else
 # /etc/navnotam/navnotam.env. DB_PASSWORD and GEOSERVER_PASSWORD have no defaults on purpose.
-# Java 21 or Java 25: JAVA_HOME, or java on the PATH.
+# Java 17 or newer: JAVA_HOME, or java on the PATH.
 set -eu
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 WAR="$ROOT/target/navnotam.war"
@@ -41,8 +41,8 @@ fi
 export APP_HOME="${APP_HOME:-$ROOT}"
 JAVA="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 JAVA_MAJOR="$("$JAVA" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.specification.version = \([0-9]*\).*/\1/p')"
-if [ -z "$JAVA_MAJOR" ] || [ "$JAVA_MAJOR" -lt 21 ]; then
-    echo "Java 21 or Java 25 is needed (found ${JAVA_MAJOR:-none}). Set JAVA_HOME." >&2
+if [ -z "$JAVA_MAJOR" ] || [ "$JAVA_MAJOR" -lt 17 ]; then
+    echo "Java 17 or newer is needed (found ${JAVA_MAJOR:-none}). Set JAVA_HOME." >&2
     exit 1
 fi
 # The application's port: SERVER_PORT if set, else APP_PORT from ports.ini in this folder.

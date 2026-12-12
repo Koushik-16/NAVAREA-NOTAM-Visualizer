@@ -142,17 +142,28 @@ function New-Secret {
 
 # ---- Java ----
 
-# The Java to run with: NAVNOTAM_JAVA_HOME if set, else the newest bundled one (.dev\jdk25, then .dev\jdk21),
-# else JAVA_HOME. Java 21 and Java 25 are supported; anything older is refused.
+# The JDK installed on this computer: NAVNOTAM_JAVA_HOME if set, else JAVA_HOME, else the java on the PATH.
+# Java 17 or newer is needed; the application is compiled for Java 17, so it runs on 17 and every later version.
 function Get-NavJavaHome([string]$root) {
-    $candidates = @($env:NAVNOTAM_JAVA_HOME, (Join-Path $root '.dev\jdk25'), (Join-Path $root '.dev\jdk21'), $env:JAVA_HOME) | Where-Object { $_ }
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    foreach ($value in @($env:NAVNOTAM_JAVA_HOME, $env:JAVA_HOME)) { if ($value) { $candidates.Add($value) } }
+    foreach ($command in @(Get-Command java.exe -All -ErrorAction SilentlyContinue)) {
+        # Oracle's installer puts a small launcher in ...\javapath; the JDK itself is found through java's own settings.
+        try {
+            $found = (& $command.Source -XshowSettings:properties -version 2>&1 | Select-String '^\s*java\.home\s*=\s*(.+)$' |
+                Select-Object -First 1).Matches.Groups[1].Value.Trim()
+            if ($found) { $candidates.Add($found) }
+        } catch { }
+    }
+    $skipped = @()
     foreach ($candidate in $candidates) {
         $java = Join-Path $candidate 'bin\java.exe'
         if (-not (Test-Path $java)) { continue }
         $release = Join-Path $candidate 'release'
         $version = if (Test-Path $release) { (Select-String -Path $release -Pattern '^JAVA_VERSION="([0-9]+)' | Select-Object -First 1).Matches.Groups[1].Value } else { $null }
-        if ($version -and [int]$version -ge 21) { return $candidate }
-        Write-Host "Skipping Java $version at ${candidate}: Java 21 or 25 is needed."
+        if ($version -and [int]$version -ge 17) { return $candidate }
+        $skipped += "Java $version at $candidate"
     }
-    throw 'No Java 21 or Java 25 found. Run scripts\dev-setup.ps1, or set NAVNOTAM_JAVA_HOME.'
+    if ($skipped) { throw "Java 17 or newer is needed; found only: $($skipped -join '; '). Install a JDK 17 or newer, or set NAVNOTAM_JAVA_HOME." }
+    throw 'No Java found. Install a JDK 17 or newer (for example Eclipse Temurin), or set JAVA_HOME or NAVNOTAM_JAVA_HOME to its folder.'
 }

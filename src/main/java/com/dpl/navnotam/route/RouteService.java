@@ -415,6 +415,175 @@ public class RouteService {
         return out;
     }
 
+    // ---- Avoiding warnings ----
+
+    static final double MAX_AVOID_MARGIN_NM = 50;
+    static final int AVOID_PASSES = 4;
+    static final Map<String, Integer> SEVERITY_RANKS = Map.of("INFO", 1, "LOW", 2, "MEDIUM", 3, "HIGH", 4, "CRITICAL", 5);
+
+    /**
+     * The route re-planned to keep marginNm clear of every warning at or above minSeverity that is in force while the
+     * ship sails the leg it would meet. New waypoints ("Avoid 1", ...) are put on the legs that need them, keeping those
+     * legs' manner and speed; the waypoints already there are never moved. A detour shifts the times further on, so
+     * the result is checked again, a few times over. Nothing is stored: the page shows the proposal to accept or not.
+     */
+    public Map<String, Object> avoid(RouteInput input, Double marginNm, String minSeverity) {
+        double margin = marginNm == null ? 2 : marginNm;
+        if (!(margin >= 0 && margin <= MAX_AVOID_MARGIN_NM)) {
+            throw new IllegalArgumentException("The safety margin must be 0 to " + (int) MAX_AVOID_MARGIN_NM + " NM.");
+        }
+        int minRank = minSeverity == null || minSeverity.isBlank() ? 4
+                : SEVERITY_RANKS.getOrDefault(minSeverity.toUpperCase(java.util.Locale.ROOT), -1);
+        if (minRank < 0) {
+            throw new IllegalArgumentException("Unknown severity: " + minSeverity);
+        }
+        Checked route = check(input, false);
+        Instant start = route.departure() != null ? route.departure() : Instant.now();
+        RouteGeometry.Result before = route.geometry();
+
+        List<RouteGeometry.Waypoint> waypoints = new ArrayList<>(route.waypoints());
+        Map<Long, Map<String, Object>> avoided = new LinkedHashMap<>();
+        Map<Long, Map<String, Object>> unavoidable = new LinkedHashMap<>();
+        int added = 0;
+        for (int pass = 0; pass < AVOID_PASSES; pass++) {
+            RouteGeometry.Result geometry = RouteGeometry.build(waypoints, route.speedKn());
+            List<RouteGeometry.Waypoint> next = new ArrayList<>();
+            boolean changed = false;
+            for (int i = 0; i < waypoints.size(); i++) {
+                RouteGeometry.Waypoint from = waypoints.get(i);
+                next.add(from);
+                if (i == waypoints.size() - 1) {
+                    break;
+                }
+                RouteGeometry.Waypoint to = waypoints.get(i + 1);
+                double h0 = geometry.waypoints().get(i).etaHours();
+                double h1 = geometry.waypoints().get(i + 1).etaHours();
+                // The ship is near this leg for its own time, plus the time to sail the margin either side.
+                double slack = Math.max(margin, 1) / route.speedKn();
+                List<Map<String, Object>> obstacles = obstacles(legLine(geometry, i), start.plusSeconds(Math.round((h0 - slack) * 3600)),
+                        start.plusSeconds(Math.round((h1 + slack) * 3600)), margin, minRank);
+                if (obstacles.isEmpty()) {
+                    continue;
+                }
+                @SuppressWarnings("unchecked")
+                List<List<double[]>> rings = obstacles.stream().map(o -> (List<double[]>) o.get("ring")).toList();
+                RouteAvoidance.Detour detour = RouteAvoidance.detour(new double[] {from.lat(), from.lon()}, new double[] {to.lat(), to.lon()}, rings);
+                Map<Long, Map<String, Object>> target = detour.blocked() ? unavoidable : avoided;
+                for (Map<String, Object> o : obstacles) {
+                    target.putIfAbsent((Long) o.get("id"), Map.of("id", o.get("id"), "identifier", o.get("identifier"), "severity", o.get("severity")));
+                }
+                for (double[] corner : detour.corners()) {
+                    if (next.size() + (waypoints.size() - i) >= MAX_WAYPOINTS) {
+                        break;
+                    }
+                    next.add(new RouteGeometry.Waypoint("Avoid " + (++added), corner[0], corner[1], from.legType(), from.speedKn(), 0));
+                    changed = true;
+                }
+            }
+            waypoints = next;
+            if (!changed) {
+                break;
+            }
+        }
+        unavoidable.keySet().removeAll(avoided.keySet());
+
+        RouteGeometry.Result after = RouteGeometry.build(waypoints, route.speedKn());
+        List<Map<String, Object>> outWaypoints = new ArrayList<>();
+        for (RouteGeometry.Waypoint w : waypoints) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("name", w.name());
+            row.put("lat", w.lat());
+            row.put("lon", w.lon());
+            row.put("legType", w.legType());
+            row.put("speedKn", w.speedKn());
+            row.put("turnRadiusNm", w.turnRadiusNm());
+            outWaypoints.add(row);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("waypoints", outWaypoints);
+        out.put("addedWaypoints", added);
+        out.put("marginNm", margin);
+        out.put("lengthNmBefore", before.lengthNm());
+        out.put("lengthNmAfter", after.lengthNm());
+        out.put("durationHoursBefore", before.durationHours());
+        out.put("durationHoursAfter", after.durationHours());
+        out.put("avoided", new ArrayList<>(avoided.values()));
+        out.put("unavoidable", new ArrayList<>(unavoidable.values()));
+        return out;
+    }
+
+    /** The sailed path from waypoint leg to waypoint leg + 1 as WKT, longitudes brought back within -180..180. */
+    private static String legLine(RouteGeometry.Result geometry, int leg) {
+        int first = geometry.waypoints().get(leg).pathIndex();
+        int last = geometry.waypoints().get(leg + 1).pathIndex();
+        if (last - first < 1) {
+            return null;
+        }
+        java.util.StringJoiner points = new java.util.StringJoiner(",", "LINESTRING(", ")");
+        Double previous = null;
+        for (int k = first; k <= last; k++) {
+            RouteGeometry.PathPoint p = geometry.path().get(k);
+            double lon = RouteGeometry.normalized(p.lon());
+            // A leg across the 180th meridian is not checked here rather than checked as a line round the globe.
+            if (previous != null && Math.abs(lon - previous) > 180) {
+                return null;
+            }
+            previous = lon;
+            points.add(String.format(java.util.Locale.ROOT, "%.7f %.7f", lon, p.lat()));
+        }
+        return points.toString();
+    }
+
+    /** The warning areas within margin of a leg, in force in the window, each widened by the margin and given as its hull. */
+    private List<Map<String, Object>> obstacles(String legWkt, Instant from, Instant to, double marginNm, int minRank) {
+        if (legWkt == null) {
+            return List.of();
+        }
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("wkt", legWkt)
+                .addValue("metres", Math.max(marginNm, 0.05) * 1852.0)
+                .addValue("pad", marginNm / 20.0 + 0.05)
+                .addValue("rank", minRank)
+                .addValue("from", from.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE)
+                .addValue("to", to.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE);
+        return jdbc.query("""
+                WITH leg AS (SELECT ST_GeomFromText(:wkt, 4326) AS g)
+                SELECT w.id, w.identifier, w.severity,
+                       ST_AsText(ST_ConvexHull(ST_Buffer(a.geom::geography, :metres)::geometry)) AS hull
+                FROM warning_area a JOIN warning w ON w.id = a.warning_id, leg
+                WHERE w.cancelled_at IS NULL AND w.severity_rank >= :rank
+                  AND (w.permanent OR w.valid_to IS NULL OR w.valid_to >= :from)
+                  AND (w.valid_from IS NULL OR w.valid_from <= :to)
+                  AND a.geom && ST_Expand(leg.g, :pad)
+                  AND ST_DWithin(a.geom::geography, leg.g::geography, :metres)
+                """, params, (rs, n) -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", rs.getLong("id"));
+            row.put("identifier", rs.getString("identifier"));
+            row.put("severity", rs.getString("severity"));
+            row.put("ring", ring(rs.getString("hull")));
+            return row;
+        });
+    }
+
+    /** The outer ring of a WKT polygon as [lat, lon] points. */
+    static List<double[]> ring(String wkt) {
+        List<double[]> out = new ArrayList<>();
+        if (wkt == null) {
+            return out;
+        }
+        int open = wkt.lastIndexOf('(');
+        int close = wkt.indexOf(')', open);
+        String body = wkt.substring(wkt.indexOf("((") >= 0 ? wkt.indexOf("((") + 2 : open + 1, close);
+        for (String pair : body.split(",")) {
+            String[] xy = pair.trim().split("\\s+");
+            if (xy.length >= 2) {
+                out.add(new double[] {Double.parseDouble(xy[1]), Double.parseDouble(xy[0])});
+            }
+        }
+        return out;
+    }
+
     /** The path point nearest a position. The path is densified to a few miles, so this is close to the exact point. */
     static RouteGeometry.PathPoint nearestPathPoint(List<RouteGeometry.PathPoint> path, double[] position) {
         RouteGeometry.PathPoint best = path.get(0);

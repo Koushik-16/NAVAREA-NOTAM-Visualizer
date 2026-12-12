@@ -38,6 +38,9 @@
         <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 4h4v16H7zM14 4h4v16h-4z" fill="currentColor"/></symbol>
         <symbol id="i-route" viewBox="0 0 24 24"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h6a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h6"/></symbol>
         <symbol id="i-map" viewBox="0 0 24 24"><path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2V6Zm6-2v14m6-12v14"/></symbol>
+        <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4l2-2Zm4 4a2 2 0 0 0 4 0"/></symbol>
+        <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+        <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></symbol>
     </defs>
 </svg>
 
@@ -59,11 +62,29 @@
             <kbd>/</kbd>
         </label>
         <div class="top-actions">
-            <label class="btn primary" for="fileInput" title="Open PDF, DOCX or text files to see their warnings on the map (U)">
+            <label class="btn primary" for="fileInput" title="Open PDF, DOCX, text, S-124 or scanned picture files to see their warnings on the map (U)">
                 <svg class="icon"><use href="#i-upload"/></svg><span>Upload</span>
             </label>
-            <input id="fileInput" type="file" multiple accept=".pdf,.docx,.txt,.text,.msg,.notam,.navtex,.nav,.tlx" class="visually-hidden" tabindex="-1">
+            <input id="fileInput" type="file" multiple accept=".pdf,.docx,.txt,.text,.msg,.notam,.navtex,.nav,.tlx,.xml,.gml,.png,.jpg,.jpeg,.tif,.tiff" class="visually-hidden" tabindex="-1">
             <input id="folderInput" type="file" webkitdirectory directory multiple class="visually-hidden" tabindex="-1">
+            <div class="user-menu">
+                <button class="icon-btn" id="alertsBtn" type="button" aria-haspopup="true" aria-expanded="false" title="Alerts from your watches" aria-label="Alerts">
+                    <svg class="icon"><use href="#i-bell"/></svg><span class="count-dot" id="alertsCount" hidden></span>
+                </button>
+                <div class="popover alerts-panel" id="alertsPanel" hidden>
+                    <div class="row spread">
+                        <h3>Alerts</h3>
+                        <button class="link-btn" id="alertsSeen" type="button">Mark all seen</button>
+                    </div>
+                    <div class="alerts-list" id="alertsList"></div>
+                    <div class="row spread">
+                        <h3>Watches</h3>
+                        <button class="link-btn" id="watchAreaBtn" type="button" title="Draw an area on the chart; new warnings in or near it appear here">Watch an area…</button>
+                    </div>
+                    <p class="muted">A watch raises an alert when a new or changed warning lies in an area, or near a saved route (Routes page, Watch this route).</p>
+                    <div id="watchList"></div>
+                </div>
+            </div>
             <div class="user-menu">
                 <button class="btn" id="userBtn" type="button" aria-haspopup="true" aria-expanded="false" title="Your account">
                     <svg class="icon"><use href="#i-user"/></svg><span id="userName"></span>
@@ -180,6 +201,8 @@
                         <a class="link-btn" id="exportXlsx" href="#" download title="Excel workbook with every detail">Excel</a>
                         <a class="link-btn" id="exportCsv" href="#" download>CSV</a>
                         <a class="link-btn" id="exportGeoJson" href="#" download>GeoJSON</a>
+                        <a class="link-btn" id="exportS124" href="#" download title="IHO S-124 navigational warnings (GML), for ECDIS and other systems. NAVAREA, coastal and NAVTEX warnings.">S-124</a>
+                        <button class="link-btn" id="briefingBtn" type="button" title="A PDF of these warnings with the chart as it is now, to print or send">Briefing PDF</button>
                         <button class="link-btn" id="copyLink" type="button">Copy link</button>
                     </div>
                 </div>
@@ -190,7 +213,7 @@
                 <label class="dropzone" for="fileInput">
                     <svg class="icon large"><use href="#i-upload"/></svg>
                     <b>Drop files here, or click to choose</b>
-                    <span id="dropHint">PDF, DOCX or text, up to 50 MB each.</span>
+                    <span id="dropHint">PDF (also scanned), DOCX, text, S-124 GML, or a scanned picture (PNG, JPEG, TIFF), up to 50 MB each.</span>
                 </label>
                 <label class="btn wide inset folder-btn" for="folderInput" data-admin hidden title="Read every warning file in a folder and its subfolders, then save them to the database">
                     <svg class="icon"><use href="#i-folder"/></svg><span>Upload a whole folder</span>
@@ -290,6 +313,7 @@
                         <button class="btn primary" id="rtSave" type="button">Save</button>
                         <button class="btn" id="rtSaveCopy" type="button" hidden>Save as copy</button>
                         <button class="btn danger" id="rtDelete" type="button" hidden>Delete</button>
+                        <button class="btn" id="rtWatch" type="button" hidden title="Raise an alert when a new or changed warning comes within the corridor of this route">Watch this route</button>
                         <span class="muted" id="rtState"></span>
                     </div>
 
@@ -309,6 +333,25 @@
                         <dl class="kv" id="rtShip"></dl>
                     </details>
 
+                    <details class="fold rt-avoid">
+                        <summary><h3>Avoid warnings</h3></summary>
+                        <p class="muted">Finds a way round the warning areas in force when the ship would pass, by adding waypoints at their corners.</p>
+                        <div class="grid3">
+                            <label class="field" title="How far to keep from each area">Keep clear by (NM) <input class="input" id="rtAvoidMargin" type="number" min="0" max="50" step="0.5" value="2"></label>
+                            <label class="field">Avoid at least
+                                <select class="input" id="rtAvoidSeverity">
+                                    <option value="CRITICAL">Critical</option>
+                                    <option value="HIGH" selected>High</option>
+                                    <option value="MEDIUM">Medium</option>
+                                    <option value="LOW">Low</option>
+                                    <option value="INFO">Everything</option>
+                                </select>
+                            </label>
+                            <span class="field"><span>&nbsp;</span><button class="btn primary" id="rtAvoid" type="button">Find a way round</button></span>
+                        </div>
+                        <div id="rtAvoidResult" aria-live="polite"></div>
+                    </details>
+
                     <details class="fold" open>
                         <summary><h3>Warnings along the route</h3><span class="fold-count" id="rtWarnCount"></span></summary>
                         <label class="toggle-row"><input type="checkbox" id="rtOnlyAtPass" checked> Only those in force when the ship passes</label>
@@ -322,6 +365,11 @@
 
         <main class="map-wrap" id="mapWrap">
             <div id="map" tabindex="0" aria-label="Map"></div>
+            <div id="globe" class="globe" hidden aria-label="3D globe"></div>
+            <div class="globe-zoom" id="globeZoom" role="group" aria-label="Zoom the globe" hidden>
+                <button type="button" id="globeZoomIn" title="Zoom in (+)" aria-label="Zoom in">+</button>
+                <button type="button" id="globeZoomOut" title="Zoom out (−)" aria-label="Zoom out">−</button>
+            </div>
 
             <button class="icon-btn map-btn side-toggle" id="sideToggle" type="button" title="Show or hide the side panel (M)" aria-label="Show or hide the side panel"><svg class="icon"><use href="#i-panel"/></svg></button>
 
@@ -330,6 +378,8 @@
                 <button class="icon-btn map-btn" id="fitBtn" type="button" title="Zoom to the current results" aria-label="Zoom to results"><svg class="icon"><use href="#i-fit"/></svg></button>
                 <button class="icon-btn map-btn" id="gotoBtn" type="button" title="Go to a position (G)" aria-label="Go to a position" aria-expanded="false"><svg class="icon"><use href="#i-target"/></svg></button>
                 <button class="icon-btn map-btn" id="measureBtn" type="button" title="Measure distance" aria-label="Measure distance"><svg class="icon"><use href="#i-ruler"/></svg></button>
+                <button class="icon-btn map-btn" id="timeBtn" type="button" title="Time slider: the warnings in force at one moment (T)" aria-label="Time slider" aria-pressed="false"><svg class="icon"><use href="#i-clock"/></svg></button>
+                <button class="icon-btn map-btn" id="globeBtn" type="button" title="3D globe with terrain and sea depth (3)" aria-label="3D globe" aria-pressed="false"><svg class="icon"><use href="#i-globe"/></svg></button>
                 <button class="icon-btn map-btn" id="layersBtn" type="button" title="Layers and display" aria-label="Layers and display" aria-expanded="false"><svg class="icon"><use href="#i-layers"/></svg></button>
             </div>
 
@@ -372,6 +422,28 @@
                 <label class="stack">Warning opacity
                     <input id="opacity" type="range" min="0.1" max="1" step="0.05" value="1">
                 </label>
+                <label class="toggle-row" title="Ships from an AIS receiver connected to the server (ports.ini AIS_UDP_PORT or devices.ini AIS_TCP)"><input type="checkbox" id="layerAis"> AIS ships <span class="muted" id="aisState"></span></label>
+                <h3>Weather</h3>
+                <div id="weatherBox">
+                    <select class="input" id="weatherLayer" aria-label="Weather layer"><option value="">Off</option></select>
+                    <div class="row" id="weatherTimeRow" hidden>
+                        <select class="input" id="weatherTime" aria-label="Forecast time"></select>
+                    </div>
+                    <div class="weather-legend" id="weatherLegend" hidden></div>
+                    <p class="muted" id="weatherHint"></p>
+                </div>
+                <div id="globeOptions" hidden>
+                    <h3>3D globe</h3>
+                    <label class="stack">Picture on the globe
+                        <select class="input" id="globeImagery"></select>
+                    </label>
+                    <label class="stack">Height exaggeration <span class="muted" id="globeExaggerationText">×1</span>
+                        <input id="globeExaggeration" type="range" min="1" max="20" step="1" value="1">
+                    </label>
+                    <label class="toggle-row"><input type="checkbox" id="globeVolumes" checked> NOTAM airspace as 3D volumes</label>
+                    <label class="toggle-row"><input type="checkbox" id="globeLight"> Daylight from the sun</label>
+                    <p class="muted" id="globeTerrainText"></p>
+                </div>
                 <h3>Display</h3>
                 <label class="toggle-row"><input type="checkbox" id="edgeLabels" checked> Edge lengths on selected warning</label>
                 <label class="toggle-row" id="useGpuRow"><input type="checkbox" id="useGpu"> Draw on the graphics card</label>
@@ -382,6 +454,32 @@
                         <option value="DD">Decimal degrees</option>
                     </select>
                 </label>
+            </div>
+
+            <div class="time-bar" id="timeBar" hidden>
+                <button class="icon-btn small" id="timePlay" type="button" aria-label="Play" title="Play or pause"><svg class="icon"><use href="#i-play"/></svg></button>
+                <input id="timeRange" type="range" min="-168" max="720" step="1" value="0" aria-label="Time, hours from now">
+                <span class="time-text" id="timeText"></span>
+                <select class="input mini-select" id="timeStep" aria-label="Time per step" title="Time per step">
+                    <option value="1">1 h</option>
+                    <option value="6">6 h</option>
+                    <option value="24">1 day</option>
+                </select>
+                <button class="link-btn" id="timeNow" type="button">Now</button>
+                <button class="icon-btn small" id="timeClose" type="button" aria-label="Close the time slider" title="Close, showing warnings at any time"><svg class="icon"><use href="#i-close"/></svg></button>
+            </div>
+
+            <div class="measure-bar" id="drawBar" hidden>
+                <span id="drawText">Click to draw the area. Double-click to finish.</span>
+                <label>Also within <input class="input mini" id="drawBuffer" type="number" min="0" max="200" step="1" value="0"> NM</label>
+                <select class="input mini-select" id="drawSeverity" aria-label="Lowest severity to alert on">
+                    <option value="INFO">Any severity</option>
+                    <option value="LOW">Low and above</option>
+                    <option value="MEDIUM" selected>Medium and above</option>
+                    <option value="HIGH">High and above</option>
+                    <option value="CRITICAL">Critical only</option>
+                </select>
+                <button class="link-btn" id="drawCancel" type="button">Cancel</button>
             </div>
 
             <div class="measure-bar" id="measureBar" hidden>
@@ -445,6 +543,9 @@
             <dt><kbd>F</kbd></dt><dd>Show or hide filters</dd>
             <dt><kbd>M</kbd></dt><dd>Show or hide the side panel</dd>
             <dt><kbd>G</kbd></dt><dd>Go to a position</dd>
+            <dt><kbd>T</kbd></dt><dd>Time slider</dd>
+            <dt><kbd>3</kbd></dt><dd>3D globe on or off</dd>
+            <dt><kbd>+</kbd> <kbd>−</kbd></dt><dd>Zoom the 3D globe in or out (also the mouse wheel, a touchpad pinch, or a double-click on a spot)</dd>
             <dt><kbd>U</kbd></dt><dd>Open files to see their warnings</dd>
             <dt><kbd>Space</kbd></dt><dd>Routes page: play or pause the voyage</dd>
             <dt><kbd>Delete</kbd></dt><dd>Routes page: remove the selected waypoint</dd>
@@ -463,6 +564,18 @@
         <p>NAVTEX receiver logs (ZCZC … NNNN) and the "NAVTEX warnings in force" lists of the National Hydrographic Office are read like any other file. A warning broadcast by several stations (HA16, JA57 …) is one warning with all their identifiers. Search for an identifier or a chart number to find it.</p>
         <h3>Routes</h3>
         <p>The Routes page plans a voyage: waypoints on the chart or typed in, legs along great circles or rhumb lines, turns as arcs, a speed per leg, and the departure time. It lists the warnings within the corridor either side of the route, with when the ship passes each and whether it is in force then. Play the voyage to watch the ship move along it; warnings in force near the ship light up. Routes are saved to the database, and can be shared and exported to ECDIS as RTZ.</p>
+        <h3>Avoiding warnings</h3>
+        <p>On the Routes page, Avoid warnings finds a way round the warning areas in force when the ship would pass, keeping clear by the margin you choose. The new way is drawn in green; nothing changes until you choose Use this route.</p>
+        <h3>Time slider</h3>
+        <p>The clock button opens a slider that shows only the warnings in force at one moment, from a week back to a month ahead. Play moves it forward step by step. The time is a filter like any other, so the list, the exports and the briefing follow it.</p>
+        <h3>Alerts</h3>
+        <p>The bell lists alerts from your watches. Watch an area draws an area on the chart; Watch this route on the Routes page watches a saved route's corridor. When a warning that matches is stored, or a stored one changes, it appears under the bell. Watches belong to your account.</p>
+        <h3>3D globe</h3>
+        <p>The globe button shows the warnings on a 3D globe with the land and the sea floor, with the base map draped over it: worldwide from ETOPO1, in South Asia from Copernicus DEM (90 m, and 30 m around Mumbai and Everest) and ETOPO 2022 under the sea. Administrators can add elevation files of their own under Admin, Terrain. NOTAM airspace with heights is drawn as a solid between its lower and upper limits. Hold the right mouse button, or Ctrl and drag, to tilt; the wheel zooms. It needs a graphics card that supports WebGL 2.</p>
+        <h3>Ships and weather</h3>
+        <p>When an AIS receiver is connected to the server, AIS ships under Layers shows the ships around; a ship inside a warning area in force is drawn in red. Weather shows wind, waves, pressure and temperature from GRIB2 forecast files copied into the server's weather folder.</p>
+        <h3>Automatic import</h3>
+        <p>Files copied into the server's inbox folder are read and stored on their own, and a NAVTEX receiver connected by a serial cable or the network stores each message as it arrives. Scanned PDFs and pictures are read with text recognition (OCR). Administrators see how these are doing under Admin panel, Feeds.</p>
         <h3>Overlapping areas</h3>
         <p>Larger areas are drawn underneath smaller ones, and every outline has a dark edge, so overlapping areas stay apart. Click where several overlap to choose between them.</p>
         <h3>Switching things on and off</h3>
@@ -508,5 +621,7 @@
 <script src="js/vector-basemap.js"></script>
 <script src="js/app.js"></script>
 <script src="js/routes.js"></script>
+<script src="js/features.js"></script>
+<script src="js/globe.js"></script>
 </body>
 </html>

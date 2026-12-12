@@ -1,4 +1,4 @@
-﻿# Enables PostGIS and pg_trgm in a database, then checks that they work. Safe to run repeatedly.
+# Enables PostGIS and pg_trgm in a database, then checks that they work. Safe to run repeatedly.
 #
 # Local development database (the defaults):
 #   powershell -ExecutionPolicy Bypass -File scripts\enable-postgis.ps1

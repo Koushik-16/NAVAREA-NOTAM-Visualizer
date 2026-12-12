@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $war = Join-Path $root 'target\navnotam.war'
 . (Join-Path $root 'scripts\secrets.ps1')
-# Java 25 if it is bundled (.dev\jdk25) or named in NAVNOTAM_JAVA_HOME, otherwise Java 21. Both are supported.
+# The JDK installed on this computer (17 or newer): NAVNOTAM_JAVA_HOME, JAVA_HOME or java on the PATH.
 $javaHome = Get-NavJavaHome $root
 $java = Join-Path $javaHome 'bin\java.exe'
 # All three ports come from ports.ini in this folder.
@@ -31,8 +31,12 @@ foreach ($port in $ports.APP_PORT, $ports.POSTGRES_PORT, $ports.GEOSERVER_PORT) 
     $listener = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($listener) {
         $process = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
-        # PostgreSQL or GeoServer already running from this folder is fine; anything else is in the way.
-        if (-not ($process -and $process.Path -and $process.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase))) {
+        # PostgreSQL or GeoServer already running from this folder is fine; anything else is in the way. GeoServer
+        # runs on the computer's own Java, so for it the folder shows in its command line rather than its program path.
+        $commandLine = (Get-CimInstance Win32_Process -Filter "ProcessId = $($listener.OwningProcess)" -ErrorAction SilentlyContinue).CommandLine
+        $ours = ($process -and $process.Path -and $process.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) -or
+            ($commandLine -and $commandLine.IndexOf((Join-Path $root '.dev'), [StringComparison]::OrdinalIgnoreCase) -ge 0)
+        if (-not $ours) {
             $name = if ($process) { "$($process.ProcessName) ($($process.Path))" } else { "process $($listener.OwningProcess)" }
             throw "Port $port is in use by $name. Close that program (only one copy of this application can run at a time), or choose another port in ports.ini, and start again."
         }

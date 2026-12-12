@@ -35,11 +35,14 @@ public class WarningController {
     private final WarningQueryService queries;
     private final AppProperties properties;
     private final WarningWorkbook workbook;
+    private final com.dpl.navnotam.search.S124Writer s124;
 
-    public WarningController(WarningQueryService queries, AppProperties properties, WarningWorkbook workbook) {
+    public WarningController(WarningQueryService queries, AppProperties properties, WarningWorkbook workbook,
+                             com.dpl.navnotam.search.S124Writer s124) {
         this.queries = queries;
         this.properties = properties;
         this.workbook = workbook;
+        this.s124 = s124;
     }
 
     @GetMapping
@@ -89,6 +92,19 @@ public class WarningController {
         return ResponseEntity.ok()
                 .header("Content-Disposition", "attachment; filename=\"navnotam-warnings.geojson\"")
                 .body(queries.geoJson(WarningFilter.from(request), MapExclusions.NONE, properties.query().maxExportFeatures()));
+    }
+
+    /** The filtered NAVAREA, coastal and NAVTEX warnings as IHO S-124 (GML), for ECDIS and other offices. */
+    @GetMapping(value = "/export.s124.gml", produces = "application/gml+xml")
+    public void exportS124(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        WarningFilter filter = WarningFilter.from(request);
+        response.setContentType("application/gml+xml");
+        response.setHeader("Content-Disposition", "attachment; filename=\"navnotam-warnings.s124.gml\"");
+        try {
+            s124.write(filter, response.getOutputStream());
+        } catch (javax.xml.stream.XMLStreamException e) {
+            throw new IOException("The S-124 file could not be written.", e);
+        }
     }
 
     @GetMapping("/export.xlsx")

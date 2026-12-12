@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
  * that carries a NAVAREA or coastal warning with its own number is stored as that warning, with the NAVTEX
  * identifiers added, so it is not counted twice.
  */
-final class NavtexParser {
+public final class NavtexParser {
 
     private static final String MONTHS = "(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*";
     private static final String ID = "[A-Z][ \\t]?[A-Z][ \\t]?\\d{2}";
@@ -67,6 +67,11 @@ final class NavtexParser {
             Map.entry('L', "Navigational warning (additional)"), Map.entry('T', "Test transmission"),
             Map.entry('V', "Special service"), Map.entry('W', "Special service"), Map.entry('X', "Special service"),
             Map.entry('Y', "Special service"), Map.entry('Z', "No message on hand"));
+
+    /** What a subject letter means, or null for one the manual does not list. */
+    public static String subjectName(char subject) {
+        return SUBJECTS.get(Character.toUpperCase(subject));
+    }
 
     record Result(List<ParsedWarning> warnings, Instant documentDate) {
     }

@@ -27,7 +27,7 @@ Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" |
     }
 Start-Sleep -Seconds 1
 
-# Java 25 if bundled (.dev\jdk25) or named in NAVNOTAM_JAVA_HOME, otherwise Java 21. The result runs on both.
+# The JDK installed on this computer (17 or newer): NAVNOTAM_JAVA_HOME, JAVA_HOME or java on the PATH.
 . (Join-Path $root 'scripts\secrets.ps1')
 $env:JAVA_HOME = Get-NavJavaHome $root
 $arguments = @('-f', (Join-Path $root 'pom.xml'), '-B', "-Dmaven.repo.local=$repository", 'clean', 'package')

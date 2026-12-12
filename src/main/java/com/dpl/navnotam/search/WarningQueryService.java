@@ -252,7 +252,8 @@ public class WarningQueryService {
                             'warningId', w.id, 'identifier', w.identifier, 'type', w.warning_type, 'severity', w.severity,
                             'category', w.category, 'label', a.label, 'shape', a.shape, 'radiusNm', a.radius_nm,
                             'locationSource', a.location_source, 'validFrom', w.valid_from, 'validTo', w.valid_to,
-                            'place', w.place, 'countries', w.countries)
+                            'place', w.place, 'countries', w.countries,
+                            'lowerLimit', w.lower_limit, 'upperLimit', w.upper_limit)
                     ) AS feature
                     FROM warning w JOIN warning_area a ON a.warning_id = w.id
                     WHERE """ + " " + where + exclusions.sql("w", "a") + """

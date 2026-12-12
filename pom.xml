@@ -18,8 +18,8 @@
     <name>NAVAREA / NOTAM Visualizer</name>
 
     <properties>
-        <!-- Bytecode for Java 21, so the same build runs on Java 21 and Java 25 (both long-term releases). -->
-        <java.version>21</java.version>
+        <!-- Compiled for Java 17 (javac release 17), so it builds and runs with any installed JDK 17 or newer. -->
+        <java.version>17</java.version>
         <!-- Newer patch releases than Spring Boot's own choices, for the database driver and the web server. -->
         <postgresql.version>42.7.15</postgresql.version>
         <tomcat.version>11.0.30</tomcat.version>
@@ -110,6 +110,34 @@
             <version>${poi.version}</version>
         </dependency>
 
+        <!-- OCR for scanned PDFs and pictures of warnings, offline: Tesseract through JNA. Windows' Tesseract library is
+             inside the jar; Linux uses the system's (apt install libtesseract5). The English data is in .dev\tessdata. -->
+        <dependency>
+            <groupId>net.sourceforge.tess4j</groupId>
+            <artifactId>tess4j</artifactId>
+            <version>5.22.0</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.apache.pdfbox</groupId>
+                    <artifactId>pdfbox-tools</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.jboss</groupId>
+                    <artifactId>jboss-vfs</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>com.github.jai-imageio</groupId>
+                    <artifactId>jai-imageio-core</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <!-- NAVTEX receivers on a serial (COM) port. -->
+        <dependency>
+            <groupId>com.fazecast</groupId>
+            <artifactId>jSerialComm</artifactId>
+            <version>2.11.4</version>
+        </dependency>
+
         <!-- Provided so the same WAR runs with "java -jar" and deploys into an external Tomcat. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -133,7 +161,7 @@
                     <archive>
                         <manifestEntries>
                             <!-- The SQLite driver loads a native library. Java 24 and later warn unless the
-                                 application says so; Java 21 ignores this line. -->
+                                 application says so; Java 17 to 23 ignore this line. -->
                             <Enable-Native-Access>ALL-UNNAMED</Enable-Native-Access>
                         </manifestEntries>
                     </archive>
@@ -153,8 +181,8 @@
                         <configuration>
                             <rules>
                                 <requireJavaVersion>
-                                    <version>[21,)</version>
-                                    <message>Build with Java 21 or Java 25 (set JAVA_HOME).</message>
+                                    <version>[17,)</version>
+                                    <message>Build with a JDK 17 or newer (set JAVA_HOME).</message>
                                 </requireJavaVersion>
                                 <requireMavenVersion>
                                     <version>[3.9,)</version>

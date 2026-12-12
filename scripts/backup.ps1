@@ -1,4 +1,4 @@
-﻿# Backs up the database and the kept original files, keeping the 14 most recent backups.
+# Backs up the database and the kept original files, keeping the 14 most recent backups.
 #   powershell -ExecutionPolicy Bypass -File scripts\backup.ps1 [-Target D:\navnotam-backups]
 #
 # Restore: create an empty database, then

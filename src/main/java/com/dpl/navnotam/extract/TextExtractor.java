@@ -24,7 +24,19 @@ import java.util.Locale;
 @Component
 public class TextExtractor {
 
-    public enum Format { PDF, DOCX, TEXT }
+    /** PDF_OCR: a scanned PDF read by OCR. IMAGE: a picture read by OCR. S124: IHO S-124 navigational warnings (GML). */
+    public enum Format { PDF, DOCX, TEXT, PDF_OCR, IMAGE, S124 }
+
+    /** Scanned pages are slow to read, so a scan is limited to this many pages. */
+    static final int MAX_OCR_PAGES = 30;
+    /** Larger pictures are refused before they are decoded. */
+    static final long MAX_IMAGE_PIXELS = 40_000_000L;
+
+    private final Ocr ocr;
+
+    public TextExtractor(Ocr ocr) {
+        this.ocr = ocr;
+    }
 
     public record Extraction(Format format, String text) {
     }
@@ -50,15 +62,25 @@ public class TextExtractor {
     public Extraction extract(String filename, byte[] bytes) throws UnsupportedFileException, IOException {
         Extraction extraction;
         if (isPdf(bytes)) {
-            extraction = new Extraction(Format.PDF, pdf(bytes));
+            String text = pdf(bytes);
+            // No text layer: a scan. It is read by OCR when that is set up.
+            extraction = (text == null || text.isBlank()) && ocr.available()
+                    ? new Extraction(Format.PDF_OCR, ocrPdf(bytes))
+                    : new Extraction(Format.PDF, text);
+        } else if (isImage(bytes)) {
+            if (!ocr.available()) {
+                throw new UnsupportedFileException("Pictures are read with OCR, which is not set up on this server (no .dev\\tessdata\\eng.traineddata).");
+            }
+            extraction = new Extraction(Format.IMAGE, ocrImage(bytes));
         } else if (isZip(bytes)) {
             extraction = new Extraction(Format.DOCX, docx(bytes));
         } else if (isOleContainer(bytes)) {
             throw new UnsupportedFileException("Legacy .doc format is not supported. Save the file as .docx and upload it again.");
         } else if (looksBinary(bytes)) {
-            throw new UnsupportedFileException("Unsupported file type" + describe(filename) + ". Upload a PDF, DOCX or text file.");
+            throw new UnsupportedFileException("Unsupported file type" + describe(filename) + ". Upload a PDF, DOCX, text, S-124 or picture file.");
         } else {
-            extraction = new Extraction(Format.TEXT, decodeText(bytes));
+            String text = decodeText(bytes);
+            extraction = new Extraction(isS124(text) ? Format.S124 : Format.TEXT, text);
         }
         if (extraction.text() != null && extraction.text().length() > MAX_TEXT_CHARS) {
             throw new UnsupportedFileException("This file holds far more text than a warning bulletin. Split it into smaller files.");
@@ -75,6 +97,70 @@ public class TextExtractor {
         } catch (InvalidPasswordException e) {
             throw new UnsupportedFileException("This PDF is password protected. Remove the password and upload it again.");
         }
+    }
+
+    /** The pages of a scanned PDF, rendered at 300 dpi in greyscale and read by OCR. */
+    private String ocrPdf(byte[] bytes) throws IOException, UnsupportedFileException {
+        try (PDDocument document = Loader.loadPDF(bytes)) {
+            if (document.getNumberOfPages() > MAX_OCR_PAGES) {
+                throw new UnsupportedFileException("This scanned PDF has more than " + MAX_OCR_PAGES + " pages. Split it into smaller files.");
+            }
+            org.apache.pdfbox.rendering.PDFRenderer renderer = new org.apache.pdfbox.rendering.PDFRenderer(document);
+            StringBuilder text = new StringBuilder();
+            for (int page = 0; page < document.getNumberOfPages(); page++) {
+                java.awt.image.BufferedImage image = renderer.renderImageWithDPI(page, 300, org.apache.pdfbox.rendering.ImageType.GRAY);
+                text.append(ocrText(image)).append("\n\n");
+            }
+            return text.toString();
+        } catch (InvalidPasswordException e) {
+            throw new UnsupportedFileException("This PDF is password protected. Remove the password and upload it again.");
+        }
+    }
+
+    /** A picture, decoded by Java after its size is checked, then read by OCR. */
+    private String ocrImage(byte[] bytes) throws IOException, UnsupportedFileException {
+        try (javax.imageio.stream.ImageInputStream input = javax.imageio.ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+            java.util.Iterator<javax.imageio.ImageReader> readers = javax.imageio.ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) {
+                throw new UnsupportedFileException("This picture's format cannot be read. Use PNG, JPEG or TIFF.");
+            }
+            javax.imageio.ImageReader reader = readers.next();
+            try {
+                reader.setInput(input, true, true);
+                long pixels = (long) reader.getWidth(0) * reader.getHeight(0);
+                if (pixels > MAX_IMAGE_PIXELS) {
+                    throw new UnsupportedFileException("This picture is too large to read (over 40 megapixels).");
+                }
+                return ocrText(reader.read(0));
+            } finally {
+                reader.dispose();
+            }
+        }
+    }
+
+    private String ocrText(java.awt.image.BufferedImage image) throws UnsupportedFileException {
+        try {
+            return ocr.read(image);
+        } catch (net.sourceforge.tess4j.TesseractException e) {
+            throw new UnsupportedFileException(e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new UnsupportedFileException("Reading the scan was interrupted.");
+        }
+    }
+
+    private static boolean isImage(byte[] b) {
+        boolean png = b.length > 8 && (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G';
+        boolean jpeg = b.length > 3 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF;
+        boolean tiff = b.length > 4 && ((b[0] == 'I' && b[1] == 'I' && b[2] == 42 && b[3] == 0) || (b[0] == 'M' && b[1] == 'M' && b[2] == 0 && b[3] == 42));
+        return png || jpeg || tiff;
+    }
+
+    /** XML in the IHO S-124 navigational warnings product: its namespace or its feature names appear near the top. */
+    static boolean isS124(String text) {
+        String head = text.length() > 8000 ? text.substring(0, 8000) : text;
+        String trimmed = head.stripLeading();
+        return trimmed.startsWith("<") && (head.contains("/S124") || head.contains("NAVWARNPreamble") || head.contains("NAVWARNPart"));
     }
 
     private static String docx(byte[] bytes) throws IOException, UnsupportedFileException {

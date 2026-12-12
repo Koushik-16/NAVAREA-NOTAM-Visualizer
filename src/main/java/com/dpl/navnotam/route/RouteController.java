@@ -43,6 +43,18 @@ public class RouteController {
         return routes.plan(route);
     }
 
+    /** The route re-planned round the warnings it would meet: a proposal the page shows, nothing stored. */
+    public record AvoidInput(RouteService.RouteInput route, Double marginNm, String minSeverity) {
+    }
+
+    @PostMapping("/avoid")
+    public Map<String, Object> avoid(@RequestBody AvoidInput input) {
+        if (input == null || input.route() == null) {
+            throw new IllegalArgumentException("No route was sent.");
+        }
+        return routes.avoid(input.route(), input.marginNm(), input.minSeverity());
+    }
+
     @PostMapping
     public Map<String, Object> create(@RequestBody RouteService.RouteInput route, Authentication user) {
         Map<String, Object> saved = routes.create(route, user.getName());

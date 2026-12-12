@@ -17,6 +17,8 @@
             <button type="button" class="section-btn on" data-section="database">Database</button>
             <button type="button" class="section-btn" data-section="users">Users</button>
             <button type="button" class="section-btn" data-section="log">Security log</button>
+            <button type="button" class="section-btn" data-section="feeds">Feeds</button>
+            <button type="button" class="section-btn" data-section="terrain">Terrain</button>
         </nav>
     </div>
     <span id="summary" class="muted"></span>
@@ -107,6 +109,45 @@
         <p class="muted">Sign-ins, failed attempts, lockouts, account changes and database updates, newest first.</p>
         <div class="scroll-x"><table id="log"></table></div>
         <button type="button" id="moreLog">Show older</button>
+    </section>
+</main>
+
+<main class="page" id="section-feeds" hidden>
+    <section class="panel">
+        <h2>Feeds</h2>
+        <p class="muted">What comes in on its own: the NAVTEX receiver, AIS, the inbox folder, text recognition (OCR), weather files and
+            terrain. Ports are set in ports.ini, devices and folders in devices.ini, next to the application. Refreshed every 10 seconds.</p>
+        <div id="feeds"></div>
+    </section>
+</main>
+
+<main class="page" id="section-terrain" hidden>
+    <section class="panel">
+        <h2>Add elevation files</h2>
+        <p class="muted">Heights and sea depths for the 3D globe. The finest file covering a place is used there; a land-only file
+            (sea at 0, such as Copernicus or SRTM) shows the sea depths of a coarser file under its sea. Files are converted on
+            the server and appear on the globe the next time it is opened.</p>
+        <p class="muted">Reads GeoTIFF (.tif, .tiff; longitude/latitude or UTM, with its .tfw if it has no position inside),
+            SRTM .hgt, USGS .dem, ESRI ASCII grid .asc, BIL or GTOPO30 (.bil or .dem with its .hdr), and .zip files of these.
+            Send a file's companions (.hdr, .prj, .tfw) together with it, or put them in one .zip. Other map projections:
+            convert first, for example with <code>gdalwarp -t_srs EPSG:4326 in.tif out.tif</code>.
+            Large sets can also be copied straight into the import folder.</p>
+        <div class="form-row">
+            <label class="file-pick">Elevation files
+                <input type="file" id="terrainFiles" multiple accept=".tif,.tiff,.hgt,.asc,.dem,.bil,.zip,.hdr,.prj,.tfw,.json">
+            </label>
+            <button type="button" class="primary" id="terrainUpload" disabled>Send</button>
+            <button type="button" id="terrainScan">Read the import folder now</button>
+        </div>
+        <progress id="terrainProgress" max="1" value="0" hidden></progress>
+        <p class="muted" id="terrainProgressText" aria-live="polite"></p>
+        <div id="terrainImport"></div>
+    </section>
+    <section class="panel">
+        <h2>Terrain grids</h2>
+        <p class="muted" id="terrainSummary"></p>
+        <input type="search" class="grid-filter" id="terrainFilter" placeholder="Find a grid by name or source" aria-label="Find a grid">
+        <div class="scroll-x"><table id="terrainGrids"></table></div>
     </section>
 </main>
 

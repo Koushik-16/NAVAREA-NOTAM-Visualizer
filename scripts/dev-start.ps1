@@ -196,8 +196,8 @@ try {
 } catch { }
 if (-not $geoserverUp) {
     Write-Host "Starting GeoServer on port $gsPort (takes about 30 seconds)"
-    # GeoServer 2.28 is made for Java 17 and 21, so it keeps the bundled Java 21 whichever Java the application uses.
-    $env:JAVA_HOME = if (Test-Path (Join-Path $dev 'jdk21\bin\java.exe')) { Join-Path $dev 'jdk21' } else { Get-NavJavaHome $root }
+    # The JDK installed on this computer, the same one the application runs on.
+    $env:JAVA_HOME = Get-NavJavaHome $root
     $env:GEOSERVER_HOME = $gs
     $env:GEOSERVER_DATA_DIR = Join-Path $gs 'data_dir'
     $java = Join-Path $env:JAVA_HOME 'bin\java.exe'

@@ -1,16 +1,17 @@
-﻿# Downloads the portable stack into .dev\ (no installers, services or registry changes), and brings an existing
+# Downloads the portable stack into .dev\ (no installers, services or registry changes), and brings an existing
 # one up to the versions below:
-#   Maven, Temurin JDK 21 (and JDK 25 on request), PostgreSQL + PostGIS, GeoServer.
+#   Maven, PostgreSQL + PostGIS, GeoServer; and, when missing, CesiumJS (3D globe), the OCR language data and the
+#   ETOPO1 terrain (maps\terrain).
+# Java is not bundled: the application, Maven and GeoServer use the JDK installed on the computer (17 or newer).
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\dev-setup.ps1            install or upgrade everything
-#   powershell -ExecutionPolicy Bypass -File scripts\dev-setup.ps1 -Java25    also bundle Java 25 (.dev\jdk25),
-#                                                                             which the application then runs on
+#   powershell -ExecutionPolicy Bypass -File scripts\dev-setup.ps1 -NoTerrain without the terrain download
 #
 # Upgrades keep the data: the PostgreSQL cluster (.dev\pgdata) and GeoServer's data folder stay as they are. A new
 # PostgreSQL patch release only replaces the programs; a new PostGIS release is applied to the database with
 # ALTER EXTENSION. A different PostgreSQL major version (for example 18) needs pg_upgrade and is refused here.
 # The application, PostgreSQL and GeoServer are stopped while their programs are replaced.
-param([switch]$Java25)
+param([switch]$NoTerrain)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -33,8 +34,6 @@ $MavenVersion = '3.9.16'
 
 $urls = @{
     maven     = "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/$MavenVersion/apache-maven-$MavenVersion-bin.zip"
-    jdk21     = 'https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jdk/hotspot/normal/eclipse'
-    jdk25     = 'https://api.adoptium.net/v3/binary/latest/25/ga/windows/x64/jdk/hotspot/normal/eclipse'
     pgsql     = "https://get.enterprisedb.com/postgresql/postgresql-$PostgresBuild-windows-x64-binaries.zip"
     postgis   = "https://download.osgeo.org/postgis/windows/pg17/postgis-bundle-pg17-${PostgisVersion}x64.zip"
     geoserver = "https://sourceforge.net/projects/geoserver/files/GeoServer/$GeoServerVersion/geoserver-$GeoServerVersion-bin.zip/download"
@@ -109,12 +108,13 @@ function Installed-GeoServerVersion {
     return $null
 }
 
-# ---- Maven and Java ----
-foreach ($name in @('maven', 'jdk21') + $(if ($Java25) { @('jdk25') } else { @() })) {
-    $check = if ($name -eq 'maven') { 'maven\bin\mvn.cmd' } else { "$name\bin\java.exe" }
-    if (Test-Path (Join-Path $dev $check)) { Write-Host "[ok] $name"; continue }
-    Write-Host "[unpack] $name"
-    Expand-Single (Get-Download $name) (Join-Path $dev $name)
+# ---- Java (installed on the computer) and Maven ----
+Write-Host "[ok] Java: $(Get-NavJavaHome $root)"
+if (Test-Path (Join-Path $dev 'maven\bin\mvn.cmd')) {
+    Write-Host '[ok] maven'
+} else {
+    Write-Host '[unpack] maven'
+    Expand-Single (Get-Download 'maven') (Join-Path $dev 'maven')
 }
 
 # ---- PostgreSQL ----
@@ -244,6 +244,63 @@ if (Test-Path $jettyStart) {
     if (-not ($lines -match '^jetty\.http\.host=127\.0\.0\.1')) { $lines += 'jetty.http.host=127.0.0.1' }
     if (-not ($lines -match "^jetty\.http\.port=$($ports.GEOSERVER_PORT)$")) { $lines += "jetty.http.port=$($ports.GEOSERVER_PORT)" }
     $lines | Set-Content $jettyStart -Encoding ascii
+}
+
+# ---- Offline data for the newer features: only downloaded when missing ----
+
+# CesiumJS for the 3D globe (Apache 2.0): the built files from the npm package, served from the application itself.
+$CesiumVersion = '1.148.1'
+$cesiumDir = Join-Path $root 'src\main\resources\static\vendor\cesium'
+if (-not (Test-Path (Join-Path $cesiumDir 'Cesium.js'))) {
+    $urls['cesium'] = "https://registry.npmjs.org/cesium/-/cesium-$CesiumVersion.tgz"
+    $tgz = Get-Download 'cesium'
+    $unpack = Join-Path $dl 'cesium-unpacked'
+    Remove-Item $unpack -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $unpack | Out-Null
+    & tar.exe -xzf $tgz -C $unpack
+    if ($LASTEXITCODE -ne 0) { throw 'Could not unpack CesiumJS.' }
+    New-Item -ItemType Directory -Force $cesiumDir | Out-Null
+    Copy-Item (Join-Path $unpack 'package\Build\Cesium\*') $cesiumDir -Recurse -Force
+    Copy-Item (Join-Path $unpack 'package\LICENSE.md') $cesiumDir -Force
+    Write-Host "[ok] CesiumJS $CesiumVersion"
+}
+# The Knockout library inside Cesium.js finds the global object with (0,eval)("this"), which the page's
+# Content-Security-Policy (no 'unsafe-eval') blocks, so the whole library stops loading. Use globalThis
+# instead. The bytes are mapped one-to-one (ISO-8859-1), so nothing else in the file changes.
+$cesiumJs = Join-Path $cesiumDir 'Cesium.js'
+if (Test-Path $cesiumJs) {
+    $latin1 = [Text.Encoding]::GetEncoding(28591)
+    $text = $latin1.GetString([IO.File]::ReadAllBytes($cesiumJs))
+    $evalThis = 'this||(0,eval)("this")'
+    if ($text.Contains($evalThis)) {
+        [IO.File]::WriteAllBytes($cesiumJs, $latin1.GetBytes($text.Replace($evalThis, 'this||globalThis')))
+        Write-Host '[ok] CesiumJS patched to load without eval'
+    }
+}
+
+# English language data for text recognition (OCR) of scanned PDFs and pictures (Apache 2.0).
+$tessdata = Join-Path $dev 'tessdata'
+if (-not (Test-Path (Join-Path $tessdata 'eng.traineddata'))) {
+    New-Item -ItemType Directory -Force $tessdata | Out-Null
+    & curl.exe -fsSL --retry 5 -o (Join-Path $tessdata 'eng.traineddata') 'https://github.com/tesseract-ocr/tessdata_fast/raw/main/eng.traineddata'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not download the OCR language data.' }
+    Write-Host '[ok] OCR language data'
+}
+
+# Land heights and sea depths for the 3D globe (ETOPO1, public domain): the whole world at 2 arc-minutes, and South
+# Asia at 1 arc-minute. About 20 minutes; skip with -NoTerrain, or run scripts\get-terrain.py later.
+if (-not $NoTerrain) {
+    $python = Join-Path $dev 'python\python.exe'
+    if (-not (Test-Path $python)) { $python = 'python' }
+    $terrain = Join-Path $root 'maps\terrain'
+    if (-not (Test-Path (Join-Path $terrain 'world.dem'))) {
+        & $python -I (Join-Path $root 'scripts\get-terrain.py') world
+        if ($LASTEXITCODE -ne 0) { Write-Host '[warn] World terrain not downloaded; the globe stays smooth there.' }
+    }
+    if (-not (Test-Path (Join-Path $terrain 'south-asia.dem'))) {
+        & $python -I (Join-Path $root 'scripts\get-terrain.py') south-asia 55 -5 105 40 1
+        if ($LASTEXITCODE -ne 0) { Write-Host '[warn] South Asia terrain not downloaded.' }
+    }
 }
 
 # The downloads are only needed again for a re-install, and take several hundred megabytes.

@@ -15,6 +15,8 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 node_modules/
+# CesiumJS for the 3D globe (22 MB): scripts\dev-setup.ps1 downloads it.
+src/main/resources/static/vendor/cesium/
 
 # ---- Secrets and passwords ----
 secrets/
@@ -40,6 +42,11 @@ maps/*
 # ---- Warning files and their kept originals (data, not code). The empty folder is kept. ----
 warning-files/*
 !warning-files/.gitkeep
+# Files dropped for automatic import (and their done/failed copies), and weather forecast files. Anchored with a
+# leading / so that the Java packages of the same names (src/main/java/.../inbox, .../weather) are still included.
+/inbox/
+/weather/
+# Elevation grids and their import folder are under maps/ (ignored above), including downloaded tiles.
 
 # ---- Backups, logs and leftovers ----
 backups/
@@ -51,6 +58,8 @@ backups/
 *.part
 
 # ---- Editors and operating system ----
+# The working files of an editor's Java upgrade assistant.
+.github/modernize/
 .idea/
 .vscode/
 *.iml

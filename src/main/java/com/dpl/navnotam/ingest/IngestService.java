@@ -154,9 +154,10 @@ public class IngestService {
             TextExtractor.Extraction extraction = extractor.extract(name, bytes);
             if (extraction.text() == null || extraction.text().isBlank()) {
                 return Preview.problem(name, IngestResult.Status.NO_TEXT,
-                        "No text layer found. This looks like a scanned image, so it needs OCR first.");
+                        "No text found. This looks like a scan, and OCR found no text in it (or OCR is not set up: .dev\\tessdata\\eng.traineddata).");
             }
-            WarningParser.ParsedDocument document = parser.parse(extraction.text());
+            WarningParser.ParsedDocument document = extraction.format() == TextExtractor.Format.S124
+                    ? parser.parseS124(extraction.text()) : parser.parse(extraction.text());
             if (document.warnings().isEmpty()) {
                 return Preview.problem(name, IngestResult.Status.NO_WARNINGS,
                         "The text was read, but no NAVAREA or NOTAM warning was recognised in it.");
@@ -343,10 +344,11 @@ public class IngestService {
             TextExtractor.Extraction extraction = extractor.extract(name, bytes);
             if (extraction.text() == null || extraction.text().isBlank()) {
                 return IngestResult.problem(name, IngestResult.Status.NO_TEXT,
-                        "No text layer found. This looks like a scanned image, so it needs OCR before upload.");
+                        "No text found. This looks like a scan, and OCR found no text in it (or OCR is not set up: .dev\\tessdata\\eng.traineddata).");
             }
 
-            WarningParser.ParsedDocument document = parser.parse(extraction.text());
+            WarningParser.ParsedDocument document = extraction.format() == TextExtractor.Format.S124
+                    ? parser.parseS124(extraction.text()) : parser.parse(extraction.text());
             if (document.warnings().isEmpty()) {
                 return IngestResult.problem(name, IngestResult.Status.NO_WARNINGS,
                         "The text was read, but no NAVAREA or NOTAM warning was recognised in it.");

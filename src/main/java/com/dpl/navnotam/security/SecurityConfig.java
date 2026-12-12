@@ -37,11 +37,12 @@ public class SecurityConfig {
 
     /**
      * Scripts and styles only from this application. Map drawing needs blob: workers and data:/blob:
-     * images. Nothing may frame the page, and forms may only post back here.
+     * images. Nothing may frame the page, and forms may only post back here. 'wasm-unsafe-eval' lets the
+     * 3D globe compile its WebAssembly decoders; JavaScript eval() and new Function() stay blocked.
      */
     static final String CONTENT_SECURITY_POLICY = String.join("; ",
             "default-src 'self'",
-            "script-src 'self'",
+            "script-src 'self' 'wasm-unsafe-eval'",
             "style-src 'self'",
             "img-src 'self' data: blob:",
             "font-src 'self' data:",
@@ -78,9 +79,14 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.HEAD, "/**").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/documents/preview", "/api/preview", "/api/auth/password", "/api/auth/logout").authenticated()
                         // Routes: who may change or delete which route is checked against its owner in RouteService.
-                        .requestMatchers(HttpMethod.POST, "/api/routes", "/api/routes/plan").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/routes", "/api/routes/plan", "/api/routes/avoid").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/routes/*").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/routes/*").authenticated()
+                        // Watches and alerts: each account reaches only its own, checked in AlertService.
+                        .requestMatchers(HttpMethod.POST, "/api/watches", "/api/watches/*/enabled", "/api/alerts/seen").authenticated()
+                        .requestMatchers(HttpMethod.DELETE, "/api/watches/*").authenticated()
+                        // The briefing PDF: built from the same filters as the list, nothing stored.
+                        .requestMatchers(HttpMethod.POST, "/api/briefing").authenticated()
                         // Anything not named above, such as PUT or DELETE on a path with no such action, is refused outright.
                         .anyRequest().denyAll())
                 // The page reads the XSRF-TOKEN cookie and sends it back as a header on every change.

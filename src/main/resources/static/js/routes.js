@@ -19,6 +19,7 @@
     var PLAN_DELAY_MS = 700;
     var ROUTE_COLOR = '#ff4fd8';
     var SHIP_COLOR = '#ffe14d';
+    var DETOUR_COLOR = '#39d98a';
 
     var app = null;
     var $ = function (id) { return document.getElementById(id); };
@@ -33,8 +34,10 @@
     var planRequest = null;
     var playback = { hours: 0, playing: false, last: null, rate: 600, nearShip: {} };
 
-    var pathSource, wpSource, handleSource, corridorSource, warnSource, shipSource;
-    var pathLayer, wpLayer, handleLayer, corridorLayer, warnLayer, shipLayer, modify;
+    var pathSource, wpSource, handleSource, corridorSource, warnSource, shipSource, detourSource;
+    var pathLayer, wpLayer, handleLayer, corridorLayer, warnLayer, shipLayer, detourLayer, modify;
+    var detour = null;
+    var detourRequest = null;
 
     function blankRoute() {
         return { id: null, version: null, mine: true, owner: null, name: '', shared: false, notes: '', departure: '', speedKn: 12, corridorNm: 5, waypoints: [] };
@@ -358,13 +361,21 @@
         corridorSource = new ol.source.Vector();
         warnSource = new ol.source.Vector();
         shipSource = new ol.source.Vector();
+        detourSource = new ol.source.Vector();
+        detourLayer = new ol.layer.Vector({ source: detourSource, zIndex: 10, visible: false, style: [
+            new ol.style.Style({ stroke: new ol.style.Stroke({ color: 'rgba(0,0,0,0.6)', width: 5 }) }),
+            new ol.style.Style({
+                stroke: new ol.style.Stroke({ color: DETOUR_COLOR, width: 3, lineDash: [10, 6] }),
+                image: new ol.style.Circle({ radius: 6, fill: new ol.style.Fill({ color: DETOUR_COLOR }), stroke: new ol.style.Stroke({ color: '#000', width: 1.5 }) })
+            })
+        ] });
         corridorLayer = new ol.layer.Vector({ source: corridorSource, style: corridorStyle, zIndex: 8, visible: false });
         warnLayer = new ol.layer.Vector({ source: warnSource, style: warningStyle, zIndex: 9, visible: false });
         pathLayer = new ol.layer.Vector({ source: pathSource, style: pathStyle, zIndex: 10, visible: false, updateWhileInteracting: true, updateWhileAnimating: true });
         handleLayer = new ol.layer.Vector({ source: handleSource, style: handleStyle, zIndex: 11, visible: false });
         wpLayer = new ol.layer.Vector({ source: wpSource, style: waypointStyle, zIndex: 12, visible: false, updateWhileInteracting: true });
         shipLayer = new ol.layer.Vector({ source: shipSource, style: shipStyle, zIndex: 13, visible: false, updateWhileAnimating: true, updateWhileInteracting: true });
-        [corridorLayer, warnLayer, pathLayer, handleLayer, wpLayer, shipLayer].forEach(function (layer) { map.addLayer(layer); });
+        [corridorLayer, warnLayer, pathLayer, detourLayer, handleLayer, wpLayer, shipLayer].forEach(function (layer) { map.addLayer(layer); });
 
         modify = new ol.interaction.Modify({ source: wpSource, pixelTolerance: 10, style: function () { return null; } });
         modify.setActive(false);
@@ -494,7 +505,7 @@
     }
 
     function setLayersVisible(on) {
-        [corridorLayer, warnLayer, pathLayer, handleLayer, wpLayer, shipLayer].forEach(function (layer) { layer.setVisible(on); });
+        [corridorLayer, warnLayer, pathLayer, detourLayer, handleLayer, wpLayer, shipLayer].forEach(function (layer) { layer.setVisible(on); });
         modify.setActive(on && editable());
         if (!on) { setAddMode(false); stopPlayback(); }
     }
@@ -681,6 +692,7 @@
 
     function changed(textOnly) {
         dirty = true;
+        if (!textOnly) { clearDetour(); }
         renderState();
         if (textOnly) {
             wpSource.changed();
@@ -821,6 +833,92 @@
         }).finally(function () {
             $('rtWarnings').removeAttribute('aria-busy');
         });
+    }
+
+    // ---- A way round the warnings (worked out by the server; nothing changes until it is accepted) ----
+
+    function clearDetour() {
+        if (detourRequest) { detourRequest.abort(); detourRequest = null; }
+        detour = null;
+        if (detourSource) { detourSource.clear(true); }
+        if ($('rtAvoidResult')) { $('rtAvoidResult').textContent = ''; }
+    }
+
+    function findDetour() {
+        if (route.waypoints.length < 2) { return; }
+        clearDetour();
+        detourRequest = new AbortController();
+        var button = $('rtAvoid');
+        button.disabled = true;
+        $('rtAvoidResult').textContent = 'Looking for a way round…';
+        app.apiFetch(API + 'routes/avoid', {
+            method: 'POST', signal: detourRequest.signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ route: payload(), marginNm: Number($('rtAvoidMargin').value), minSeverity: $('rtAvoidSeverity').value })
+        }).then(app.readJson).then(function (result) {
+            detour = result;
+            drawDetour();
+            renderDetour();
+        }).catch(function (error) {
+            if (error.name === 'AbortError') { return; }
+            $('rtAvoidResult').textContent = error.message;
+        }).finally(function () {
+            detourRequest = null;
+            renderState();
+        });
+    }
+
+    function drawDetour() {
+        detourSource.clear(true);
+        if (!detour || !detour.addedWaypoints) { return; }
+        var coords = buildPath(detour.waypoints, routeSpeed()).path.map(function (p) { return toMap(p.lat, p.lon); });
+        detourSource.addFeature(new ol.Feature(new ol.geom.LineString(coords)));
+        detour.waypoints.forEach(function (w) {
+            if (/^Avoid \d+$/.test(w.name || '')) { detourSource.addFeature(new ol.Feature(new ol.geom.Point(toMap(w.lat, w.lon)))); }
+        });
+    }
+
+    function renderDetour() {
+        var box = $('rtAvoidResult');
+        box.textContent = '';
+        if (!detour) { return; }
+        var names = function (list) { return list.map(function (w) { return w.identifier; }).join(', '); };
+        if (!detour.addedWaypoints) {
+            box.appendChild(app.el('p', { text: detour.unavoidable.length
+                ? 'No way round was found. A start or end point, or the whole width of the way, lies inside: ' + names(detour.unavoidable) + '.'
+                : 'The route already keeps clear of every warning at or above that severity.' }));
+            return;
+        }
+        var extra = detour.lengthNmAfter - detour.lengthNmBefore;
+        box.appendChild(app.el('p', { text: 'Adds ' + detour.addedWaypoints + ' waypoint' + (detour.addedWaypoints === 1 ? '' : 's') + ' (green on the chart), ' +
+            nm(Math.max(0, extra)) + ' longer, ' + duration(Math.max(0, detour.durationHoursAfter - detour.durationHoursBefore)) + ' more.' }));
+        if (detour.avoided.length) { box.appendChild(app.el('p', { 'class': 'muted', text: 'Keeps clear of: ' + names(detour.avoided) })); }
+        if (detour.unavoidable.length) { box.appendChild(app.el('p', { 'class': 'field-error', text: 'Still crosses: ' + names(detour.unavoidable) })); }
+        box.appendChild(app.el('div', { 'class': 'row' }, [
+            app.el('button', { type: 'button', 'class': 'btn primary', text: 'Use this route', onclick: acceptDetour }),
+            app.el('button', { type: 'button', 'class': 'btn', text: 'Discard', onclick: clearDetour })
+        ]));
+    }
+
+    function acceptDetour() {
+        if (!detour) { return; }
+        route.waypoints = detour.waypoints.map(function (w) {
+            return { name: w.name || '', lat: w.lat, lon: w.lon, legType: w.legType, speedKn: w.speedKn > 0 ? w.speedKn : null, turnRadiusNm: w.turnRadiusNm || 0 };
+        });
+        clearDetour();
+        changed();
+        app.toast('Route changed. Save it to keep it.', 'success');
+    }
+
+    function watchRoute() {
+        if (!route.id) { return; }
+        app.postJson(API + 'watches', {
+            name: (route.name || 'Route') + ' (route)', kind: 'ROUTE', routeId: route.id,
+            bufferNm: corridorNm(), minSeverity: $('rtAvoidSeverity').value || 'MEDIUM', types: []
+        }).then(function () {
+            app.toast('Watching this route. New warnings within ' + corridorNm() + ' NM will appear under the bell.', 'success');
+            document.dispatchEvent(new CustomEvent('navapp:watches-changed'));
+        }).catch(app.reportUnlessAborted);
     }
 
     /** The corridor: every point within its width of the path, drawn from the path's own points. */
@@ -1059,6 +1157,8 @@
         $('rtSaveCopy').hidden = !route.id;
         $('rtSaveCopy').disabled = route.waypoints.length < 2;
         $('rtDelete').hidden = !route.id || !(route.mine || app.isAdmin());
+        $('rtWatch').hidden = !route.id;
+        $('rtAvoid').disabled = !editable() || route.waypoints.length < 2;
         $('rtTitle').textContent = route.id ? (route.name || 'Route') : 'New route';
         ['rtName', 'rtDeparture', 'rtSpeed', 'rtCorridor', 'rtShared', 'rtNotes', 'rtAddMode', 'rtReverse', 'rtClear'].forEach(function (id) { $(id).disabled = !editable(); });
     }
@@ -1442,6 +1542,8 @@
             playback.hours = Number($('rtTime').value) / 1000 * built.durationHours;
             drawShip();
         });
+        $('rtAvoid').addEventListener('click', findDetour);
+        $('rtWatch').addEventListener('click', watchRoute);
         $('rtDepartNow').addEventListener('click', function () {
             var now = new Date();
             now.setUTCSeconds(0, 0);

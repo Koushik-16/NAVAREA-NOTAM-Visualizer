@@ -204,8 +204,50 @@
 
     // ---- Sections ----
 
-    var SECTIONS = ['users', 'log'];
+    var SECTIONS = ['users', 'log', 'feeds', 'terrain'];
     state.section = 'database';
+
+    // ---- Feeds: the status of everything that arrives on its own ----
+
+    var FEED_NAMES = { navtex: 'NAVTEX receiver', ais: 'AIS receiver', inbox: 'Inbox folder', ocr: 'Text recognition (OCR)', weather: 'Weather (GRIB2)', terrain: 'Terrain for the 3D globe' };
+
+    function words(key) {
+        return key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, function (c) { return c.toUpperCase(); });
+    }
+
+    function valueNode(value) {
+        if (value === null || value === undefined || value === '') { return el('span', { 'class': 'muted', text: '—' }); }
+        if (Array.isArray(value)) {
+            if (!value.length) { return el('span', { 'class': 'muted', text: 'none' }); }
+            if (typeof value[0] !== 'object' || value[0] === null) { return el('span', { text: value.join(', ') }); }
+            var keys = Object.keys(value[0]);
+            return el('table', { 'class': 'feed-sub' }, [
+                el('thead', {}, [el('tr', {}, keys.map(function (k) { return el('th', { text: words(k) }); }))]),
+                el('tbody', {}, value.slice(0, 50).map(function (row) {
+                    return el('tr', {}, keys.map(function (k) { return el('td', {}, [valueNode(row[k])]); }));
+                }))
+            ]);
+        }
+        if (typeof value === 'object') { return feedTable(value); }
+        if (typeof value === 'boolean') { return el('span', { text: value ? 'yes' : 'no' }); }
+        return el('span', { text: String(value) });
+    }
+
+    function feedTable(object) {
+        return el('table', { 'class': 'feed-table' }, [el('tbody', {}, Object.keys(object).map(function (key) {
+            return el('tr', {}, [el('th', { text: words(key) }), el('td', {}, [valueNode(object[key])])]);
+        }))]);
+    }
+
+    function loadFeeds() {
+        getJson('api/admin/feeds').then(function (feeds) {
+            var box = $('feeds');
+            box.textContent = '';
+            Object.keys(feeds).forEach(function (key) {
+                box.appendChild(el('section', { 'class': 'feed' }, [el('h3', { text: FEED_NAMES[key] || words(key) }), valueNode(feeds[key])]));
+            });
+        }).catch(function (e) { showError(e.message); });
+    }
 
     function showSection(name) {
         state.section = name;
@@ -213,10 +255,176 @@
         $('section-database').hidden = name !== 'database';
         $('section-users').hidden = name !== 'users';
         $('section-log').hidden = name !== 'log';
+        $('section-feeds').hidden = name !== 'feeds';
+        $('section-terrain').hidden = name !== 'terrain';
+        clearInterval(state.feedsTimer);
+        clearInterval(state.terrainTimer);
+        if (name === 'terrain') {
+            loadTerrain();
+            state.terrainTimer = setInterval(function () { if (!document.hidden) { loadTerrain(); } }, 5000);
+            history.replaceState(null, '', '#terrain');
+        }
+        if (name === 'feeds') {
+            loadFeeds();
+            state.feedsTimer = setInterval(loadFeeds, 10000);
+            history.replaceState(null, '', '#feeds');
+        }
         if (name === 'users') { loadUsers(); history.replaceState(null, '', '#users'); }
         if (name === 'log') { loadLog(false); history.replaceState(null, '', '#log'); }
         if (name === 'database' && state.table) { history.replaceState(null, '', '#' + encodeURIComponent(state.table)); }
     }
+
+    // ---- Terrain: elevation grids for the 3D globe ----
+
+    function size(bytes) {
+        if (bytes == null) { return '—'; }
+        if (bytes >= 1073741824) { return (bytes / 1073741824).toFixed(1) + ' GB'; }
+        if (bytes >= 1048576) { return (bytes / 1048576).toFixed(1) + ' MB'; }
+        return Math.max(1, Math.round(bytes / 1024)) + ' kB';
+    }
+
+    function degrees(value, positive, negative) {
+        return Math.abs(value).toFixed(2) + '°' + (value >= 0 ? positive : negative);
+    }
+
+    function loadTerrain() {
+        return getJson(ADMIN + 'terrain').then(showTerrain).catch(function (e) { showError(e.message); });
+    }
+
+    function showTerrain(status) {
+        state.terrainMax = status['import'].maxUploadBytes;
+        var grids = status.grids;
+        var total = grids.reduce(function (sum, g) { return sum + (g.bytes || 0); }, 0);
+        $('terrainSummary').textContent = grids.length + (grids.length === 1 ? ' grid, ' : ' grids, ') + size(total) +
+            ' in ' + status.folder + '. Finest first; the globe uses up to level ' + status.maxLevel + '.';
+        showImport(status['import']);
+        // The list can hold hundreds of grids: drawn again only when it changed or the filter did.
+        var filter = $('terrainFilter').value.trim().toLowerCase();
+        if (status.version === state.terrainVersion && filter === state.terrainFilter) { return; }
+        state.terrainVersion = status.version;
+        state.terrainFilter = filter;
+        if (filter) {
+            grids = grids.filter(function (g) { return (g.name + ' ' + g.id + ' ' + (g.source || '')).toLowerCase().indexOf(filter) >= 0; });
+        }
+        var table = $('terrainGrids');
+        table.textContent = '';
+        var headers = ['Name', 'Covers', 'Point spacing', 'Heights', 'Size', 'Land only', 'Source', ''];
+        table.appendChild(el('thead', {}, [el('tr', {}, headers.map(function (h) { return el('th', { text: h }); }))]));
+        table.appendChild(el('tbody', {}, grids.map(function (g) {
+            var b = g.bounds;
+            return el('tr', {}, [
+                el('td', { text: g.name, title: g.id }),
+                el('td', { text: degrees(b[1], 'N', 'S') + ' to ' + degrees(b[3], 'N', 'S') + ', ' + degrees(b[0], 'E', 'W') + ' to ' + degrees(b[2], 'E', 'W') }),
+                el('td', { 'class': 'num', text: g.metres + ' m (' + g.arcSeconds + '″)' }),
+                el('td', { 'class': 'num', text: g.min + ' to ' + g.max + ' m' }),
+                el('td', { 'class': 'num', text: size(g.bytes) }),
+                el('td', { text: g.landOnly ? 'yes' : 'no' }),
+                el('td', { text: g.source || '', title: g.license || '' }),
+                el('td', {}, [el('button', { type: 'button', 'class': 'danger small', text: 'Delete', onclick: function () {
+                    if (!confirm('Delete the terrain grid "' + g.name + '"? Its converted file is removed from the server.')) { return; }
+                    request(ADMIN + 'terrain/grids/' + encodeURIComponent(g.id), 'DELETE').then(showTerrain).catch(function (e) { showError(e.message); });
+                } })])
+            ]);
+        })));
+    }
+
+    function showImport(imp) {
+        var box = $('terrainImport');
+        box.textContent = '';
+        box.appendChild(el('div', { 'class': 'terrain-counts' }, [
+            el('span', { text: imp.working ? 'Converting ' + imp.working : 'Nothing being converted' }),
+            el('span', { text: 'Waiting: ' + imp.waiting }),
+            el('span', { text: 'Imported: ' + imp.imported }),
+            el('span', { text: 'Failed: ' + imp.failed }),
+            el('span', { 'class': 'muted', text: 'Import folder: ' + imp.folder })
+        ]));
+        if (imp.recent.length) {
+            box.appendChild(el('table', {}, [
+                el('thead', {}, [el('tr', {}, ['When', 'File', 'Result'].map(function (h) { return el('th', { text: h }); }))]),
+                el('tbody', {}, imp.recent.map(function (r) {
+                    return el('tr', { 'class': r.grid ? '' : 'failed' }, [
+                        el('td', { text: when(r.at) }),
+                        el('td', { text: r.file }),
+                        el('td', { text: r.grid ? 'Added as ' + r.grid : 'Not imported: ' + r.reason })
+                    ]);
+                }))
+            ]));
+        }
+    }
+
+    /** Sends one file as the raw request body, reporting progress; resolves to the server's status. */
+    function sendTerrainFile(file, done, total) {
+        return new Promise(function (resolve, reject) {
+            var xhr = new XMLHttpRequest();
+            xhr.open('PUT', ADMIN + 'terrain/files?name=' + encodeURIComponent(file.name));
+            xhr.setRequestHeader('X-XSRF-TOKEN', csrfToken());
+            xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+            xhr.setRequestHeader('Accept', 'application/json');
+            xhr.upload.onprogress = function (e) {
+                $('terrainProgress').value = (done + (e.lengthComputable ? e.loaded : 0)) / total;
+            };
+            xhr.onload = function () {
+                if (xhr.status === 401) { location.replace('login.html'); return; }
+                var data = null;
+                try { data = JSON.parse(xhr.responseText); } catch (e) { data = null; }
+                if (xhr.status >= 200 && xhr.status < 300 && data) { resolve(data); return; }
+                reject(new Error(file.name + ': ' + (data && data.error ? data.error : 'the server answered ' + xhr.status)));
+            };
+            xhr.onerror = function () { reject(new Error(file.name + ': the upload stopped (connection lost).')); };
+            xhr.send(file);
+        });
+    }
+
+    function uploadTerrain() {
+        var files = Array.prototype.slice.call($('terrainFiles').files);
+        if (!files.length) { return; }
+        var tooBig = files.filter(function (f) { return state.terrainMax && f.size > state.terrainMax; });
+        if (tooBig.length) {
+            showError(tooBig[0].name + ' is larger than the upload limit of ' + size(state.terrainMax) +
+                '. Copy it into the import folder instead, or raise TERRAIN_MAX_UPLOAD_MB in devices.ini.');
+            return;
+        }
+        var total = files.reduce(function (sum, f) { return sum + f.size; }, 0) || 1;
+        var done = 0;
+        var errors = [];
+        $('terrainUpload').disabled = true;
+        $('terrainFiles').disabled = true;
+        $('terrainProgress').hidden = false;
+        $('terrainProgress').value = 0;
+        // Companions (.hdr, .prj, .tfw, .json) first, so they are there when their elevation file arrives.
+        files.sort(function (a, b) { return main(a) - main(b); });
+        var chain = Promise.resolve();
+        files.forEach(function (file, i) {
+            chain = chain.then(function () {
+                $('terrainProgressText').textContent = 'Sending ' + file.name + ' (' + (i + 1) + ' of ' + files.length + ', ' + size(file.size) + ')';
+                return sendTerrainFile(file, done, total).then(showTerrain, function (e) { errors.push(e.message); });
+            }).then(function () { done += file.size; });
+        });
+        chain.then(function () {
+            $('terrainProgress').value = 1;
+            $('terrainProgressText').textContent = (files.length - errors.length) + ' of ' + files.length + ' sent; converting on the server.';
+            showError(errors.join(' '));
+            $('terrainFiles').value = '';
+        }).finally(function () {
+            $('terrainFiles').disabled = false;
+            $('terrainUpload').disabled = !$('terrainFiles').files.length;
+            setTimeout(function () { $('terrainProgress').hidden = true; }, 1500);
+        });
+    }
+
+    function main(file) {
+        return /\.(hdr|prj|tfw|tifw|json|xml|aux|blw|stx)$/i.test(file.name) ? 0 : 1;
+    }
+
+    $('terrainFilter').addEventListener('input', function () {
+        clearTimeout(state.terrainFilterWait);
+        state.terrainFilterWait = setTimeout(loadTerrain, 250);
+    });
+    $('terrainFiles').addEventListener('change', function () { $('terrainUpload').disabled = !this.files.length; });
+    $('terrainUpload').addEventListener('click', uploadTerrain);
+    $('terrainScan').addEventListener('click', function () {
+        request(ADMIN + 'terrain/scan', 'POST', {}).then(showTerrain).catch(function (e) { showError(e.message); });
+    });
 
     // ---- Users ----
 

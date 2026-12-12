@@ -159,6 +159,26 @@ public class WarningParser {
         return new ParsedDocument(text, documentDate, warnings);
     }
 
+    /** Warnings from an IHO S-124 file (GML). The XML itself is kept as the document's text. */
+    public ParsedDocument parseS124(String xml) {
+        try {
+            List<ParsedWarning> warnings = S124Reader.read(xml, countries);
+            Instant newest = null;
+            int offset = 0;
+            for (ParsedWarning w : warnings) {
+                assumeEndWhenNoneStated(w);
+                w.startOffset = offset;
+                w.endOffset = offset;
+                if (w.issuedAt != null && (newest == null || w.issuedAt.isAfter(newest))) {
+                    newest = w.issuedAt;
+                }
+            }
+            return new ParsedDocument(xml, newest, warnings);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("This S-124 file could not be read: " + e.getMessage());
+        }
+    }
+
     /** A warning that states no end is taken to last one month from its start, marked as an estimate. Permanent ones stay open. */
     static void assumeEndWhenNoneStated(ParsedWarning warning) {
         if (warning.validTo == null && !warning.permanent && warning.validFrom != null) {

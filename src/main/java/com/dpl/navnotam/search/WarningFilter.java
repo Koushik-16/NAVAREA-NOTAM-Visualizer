@@ -27,6 +27,8 @@ public record WarningFilter(
         List<String> statuses,
         Instant from,
         Instant to,
+        // The time slider: in force at this moment (and not cancelled by then), or null.
+        Instant at,
         List<String> terms,
         double[] within,
         Boolean mapped) {
@@ -63,6 +65,11 @@ public record WarningFilter(
             from = start;
             to = start.plusSeconds(86_399);
         }
+        Instant at = instant(request, "at", false);
+        if (at != null) {
+            from = at;
+            to = at;
+        }
         if (from != null && to != null && from.isAfter(to)) {
             throw new IllegalArgumentException("The 'from' date must not be after the 'to' date.");
         }
@@ -74,6 +81,7 @@ public record WarningFilter(
                 allowed(request, "status", STATUSES),
                 from,
                 to,
+                at,
                 terms(request.getParameter("q")),
                 bounds(request.getParameter("within")),
                 mapped(request.getParameter("mapped")));
@@ -87,7 +95,7 @@ public record WarningFilter(
                 facet.equals("severity") ? List.of() : severities,
                 facet.equals("category") ? List.of() : categories,
                 facet.equals("status") ? List.of() : statuses,
-                from, to, terms, within, mapped);
+                from, to, at, terms, within, mapped);
     }
 
     /** Appends SQL conditions over alias w. Every value is bound as a parameter. */
@@ -118,6 +126,10 @@ public record WarningFilter(
             conditions.add("(w.valid_from IS NOT NULL OR w.valid_to IS NOT NULL)");
             params.addValue("from", offset(from), Types.TIMESTAMP_WITH_TIMEZONE);
             params.addValue("to", offset(to), Types.TIMESTAMP_WITH_TIMEZONE);
+        }
+        if (at != null) {
+            conditions.add("(w.cancelled_at IS NULL OR w.cancelled_at > :at)");
+            params.addValue("at", offset(at), Types.TIMESTAMP_WITH_TIMEZONE);
         }
         for (int i = 0; i < terms.size(); i++) {
             conditions.add("w.search_text ILIKE :term" + i);
@@ -175,6 +187,9 @@ public record WarningFilter(
                 conditions.add("(valid_to IS NULL OR valid_to >= " + cqlTime(from) + ")");
             }
             conditions.add("(valid_from IS NOT NULL OR valid_to IS NOT NULL)");
+        }
+        if (at != null) {
+            conditions.add("(cancelled_at IS NULL OR cancelled_at > " + cqlTime(at) + ")");
         }
         for (String term : terms) {
             conditions.add("search_text ILIKE '%" + term + "%'");
@@ -289,7 +304,7 @@ public record WarningFilter(
         }
     }
 
-    /** Longitude may run past ±180 for a view that crosses the date line, but not without limit. */
+    /** Longitude may run past Â±180 for a view that crosses the date line, but not without limit. */
     static double[] checkedBounds(double[] b, String name) {
         for (double value : b) {
             if (!Double.isFinite(value)) {

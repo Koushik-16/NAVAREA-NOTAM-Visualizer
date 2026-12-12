@@ -6,6 +6,8 @@ application refuses repeats, and warnings that changed are updated.
     (without --base: the application on this computer, at APP_PORT from ports.ini)
 
 Storing needs an administrator account: set NAVNOTAM_USER and NAVNOTAM_PASSWORD, or answer the prompts.
+Or, on the computer that runs the application, add --inbox: the files are put into its inbox folder
+(INBOX_DIR in devices.ini) and the application reads them itself, so no sign-in is needed.
 
 India's warnings exist only inside its page's app, so "india" also needs:
     pip install playwright    (it drives the Edge browser already on Windows)
@@ -86,6 +88,66 @@ class Uploader:
         for problem in self.problems:
             print("  NOT STORED", problem)
         self.tally = Counter()
+        self.problems = []
+
+
+def project_inbox():
+    """The inbox folder of the application on this computer: INBOX_DIR from devices.ini, else <project>/inbox."""
+    project = Path(__file__).resolve().parent.parent
+    folder = "inbox"
+    try:
+        for line in (project / "devices.ini").read_text(encoding="utf-8").splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == "INBOX_DIR" and value.strip():
+                folder = value.strip()
+    except OSError:
+        pass
+    path = Path(folder)
+    return path if path.is_absolute() else project / path
+
+
+class InboxWriter:
+    """Puts each file into the application's inbox folder, in a subfolder named after its source, instead of
+    uploading it. No sign-in is needed: the running application reads the inbox every 15 seconds, refuses
+    repeats, and moves each file to inbox/done/DATE/ or, with the reason beside it, to inbox/failed/DATE/."""
+
+    WAIT_SECONDS = 1800
+
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.written = []
+        self.problems = []
+
+    def send(self, filename, data, source, source_url):
+        subfolder = self.folder / re.sub(r"[^A-Za-z0-9._-]", "_", source)
+        subfolder.mkdir(parents=True, exist_ok=True)
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", filename)
+        target = subfolder / name
+        if target.exists():
+            return
+        # The inbox skips *.part files, so it never reads one that is still being written.
+        partial = subfolder / (name + ".part")
+        partial.write_bytes(data)
+        partial.replace(target)
+        self.written.append(target)
+
+    def report(self, label):
+        print(f"{label}: {len(self.written)} files put into {self.folder}, waiting for the application to read them")
+        deadline = time.monotonic() + self.WAIT_SECONDS
+        while any(path.exists() for path in self.written) and time.monotonic() < deadline:
+            time.sleep(5)
+        waiting = [path for path in self.written if path.exists()]
+        failed = []
+        for path in self.written:
+            relative = path.relative_to(self.folder).as_posix()
+            for reason in sorted((self.folder / "failed").glob("*/" + relative + ".reason.txt")):
+                failed.append(f"{relative}: {reason.read_text(encoding='utf-8', errors='replace').strip()}")
+        print(f"{label}: {len(self.written) - len(waiting) - len(failed)} read, {len(failed)} not stored, {len(waiting)} still waiting")
+        for problem in self.problems + failed:
+            print("  NOT STORED", problem)
+        if waiting:
+            print("  Is the application running? Files still in the inbox are read when it starts.")
+        self.written = []
         self.problems = []
 
 
@@ -254,13 +316,23 @@ def main():
     parser.add_argument("--base", default=default_base())
     parser.add_argument("--year", default="26", help="two-digit year")
     parser.add_argument("--china-regions", default="", help="comma-separated, to import only some regions")
+    parser.add_argument("--inbox", nargs="?", const=str(project_inbox()), default=None, metavar="FOLDER",
+                        help="put the files into the application's inbox folder instead of uploading them (no sign-in needed)")
     args = parser.parse_args()
-    uploader = Uploader(args.base)
+    uploader = InboxWriter(args.inbox) if args.inbox else Uploader(args.base)
     regions = [r for r in args.china_regions.split(",") if r]
     importers = {"india": import_india, "pakistan": import_pakistan,
                  "china": lambda u, y: import_china(u, y, regions)}
+    failed = []
     for source in args.sources:
-        importers[source](uploader, args.year)
+        try:
+            importers[source](uploader, args.year)
+        except (urllib.error.URLError, OSError, TimeoutError) as e:
+            # One site being down (or under maintenance) should not stop the others.
+            print(f"{source}: the site could not be read ({e}). Nothing was imported from it; try again later.")
+            failed.append(source)
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
