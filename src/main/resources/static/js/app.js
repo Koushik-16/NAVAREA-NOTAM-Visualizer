@@ -274,7 +274,7 @@
         state.q = p.get('q') || '';
         state.sort = p.get('sort') || 'recent';
         state.at = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?Z$/.test(p.get('at') || '') ? p.get('at') : '';
-        ['page', 'route'].forEach(function (key) { if (p.get(key)) { hashExtras[key] = p.get(key); } });
+        ['page', 'route', 'flight'].forEach(function (key) { if (p.get(key)) { hashExtras[key] = p.get(key); } });
     }
 
     function setSegment(container, value) {
@@ -2822,7 +2822,8 @@
         warnings: { min: 260, max: 760, normal: 350 },
         documents: { min: 300, max: 800, normal: 400 },
         plot: { min: 300, max: 800, normal: 400 },
-        routes: { min: 480, max: 1100, normal: 640 }
+        routes: { min: 480, max: 1100, normal: 640 },
+        flights: { min: 480, max: 1200, normal: 680 }
     };
     /** However wide the panels are made, the map keeps at least this much room. */
     var MIN_MAP_WIDTH = 320;

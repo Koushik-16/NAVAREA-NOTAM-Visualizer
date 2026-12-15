@@ -867,8 +867,54 @@ textarea.input { font: 12px/1.5 var(--mono); resize: vertical; }
 #rtWarnings .card.near { box-shadow: inset 3px 0 0 #ffe14d; background: var(--surface-3); }
 #rtWarnings[aria-busy="true"] { opacity: .6; }
 
+/* Sea lanes: the automatic route, the Rule 10 check and past voyages */
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mono { font-family: var(--mono); }
+.rt-auto { display: flex; flex-direction: column; gap: 8px; }
+.rt-auto > summary { cursor: pointer; }
+.la-passages { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; }
+.la-passages .toggle-row { margin: 0; }
+.la-finding, .la-ship {
+    display: flex; gap: 8px; align-items: flex-start; width: 100%; padding: 7px 8px;
+    background: none; border: 0; border-bottom: 1px solid var(--border); color: inherit; text-align: left; cursor: pointer; font-size: 12.5px;
+}
+.la-finding:hover, .la-ship:hover, .fl-trip:hover { background: var(--surface-2); }
+.la-finding > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.la-dot { flex: none; width: 10px; height: 10px; margin-top: 3px; border-radius: 50%; border: 1px solid #000; }
+.la-detail { color: var(--text); line-height: 1.35; overflow-wrap: anywhere; }
+.la-ship { display: block; }
+.la-voyage { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 10px; padding: 6px 2px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+
+/* Flight planner */
+#page-flights.active { display: block; width: var(--w-flights, 680px); max-width: 70vw; overflow-y: auto; }
+.flights textarea.input { width: 100%; resize: vertical; }
+.fl-log-wrap { max-height: 420px; }
+.fl-log td.num, .fl-log td { font-family: var(--mono); font-size: 11.5px; }
+.fl-log td:first-child { font-family: inherit; font-weight: 600; }
+.notice-inline { margin: 0 0 4px; padding: 6px 9px; border-left: 3px solid var(--medium); background: var(--surface-2); border-radius: 4px; font-size: 12.5px; }
+#flFuel .kv, #flWeather .kv { grid-template-columns: 130px 1fr; }
+.fl-notam .snippet { margin-top: 3px; font-size: 12px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.fl-notam.faded { opacity: .6; }
+.fl-notam .badge { flex: none; }
+.fpl { margin: 0 0 8px; padding: 10px; background: var(--surface-2); border-radius: 6px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.fl-trip { display: block; width: 100%; padding: 7px 8px; background: none; border: 0; border-bottom: 1px solid var(--border); color: inherit; text-align: left; cursor: pointer; font-size: 12.5px; }
+.fl-trip .muted { margin-top: 2px; }
+.fl-kind { font-size: 11px; padding: 1px 7px; border-radius: 9px; border: 1px solid; }
+.fl-kind.planned { color: #4fb3ff; }
+.fl-kind.flown { color: #ff9f1c; }
+.ac-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.ac-row { padding: 5px 2px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+
+/* The shortest leg on the chart */
+.popover.leg-panel { width: 320px; max-height: calc(100% - 48px); overflow-y: auto; }
+.leg-panel h3 { margin: 0; }
+.leg-panel .row { align-items: flex-end; gap: 6px; }
+.leg-panel .row .field:first-child { flex: 1; }
+.leg-panel .kv { grid-template-columns: 100px 1fr; font-size: 12.5px; }
+.map-btn.on { background: var(--accent); color: var(--accent-ink); }
+
 @media (max-width: 760px) {
-    #page-routes.active { width: 100%; max-width: none; }
+    #page-routes.active, #page-flights.active { width: 100%; max-width: none; }
     .grid3, .rt-summary { grid-template-columns: 1fr 1fr; }
 }
 

@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * Ships from a local AIS receiver, with no internet: NMEA sentences arrive over UDP (AIS_UDP_PORT in ports.ini) or
  * from a receiver serving them over TCP (AIS_TCP in devices.ini). The latest state of each ship is kept in memory for
  * 30 minutes, with its last few positions, and every 20 seconds the ships are checked against the warning areas in
- * force: a ship inside one is flagged. Nothing about ships is stored in the database.
+ * force: a ship inside one is flagged. Positions are also kept in the database for past voyages (AisHistory).
  */
 @Service
 public class AisService {
@@ -70,6 +70,7 @@ public class AisService {
     private final Map<Integer, Ship> ships = new ConcurrentHashMap<>();
     private final AtomicLong messages = new AtomicLong();
     private final NamedParameterJdbcTemplate jdbc;
+    private final AisHistory history;
     private final int udpPort;
     private final LocalSettings.HostPort tcp;
     private volatile boolean running = true;
@@ -79,8 +80,9 @@ public class AisService {
     private DatagramSocket udpSocket;
     private Socket tcpSocket;
 
-    public AisService(NamedParameterJdbcTemplate jdbc, LocalSettings settings) {
+    public AisService(NamedParameterJdbcTemplate jdbc, LocalSettings settings, AisHistory history) {
         this.jdbc = jdbc;
+        this.history = history;
         this.udpPort = settings.number("AIS_UDP_PORT", 0, 0, 65535);
         this.tcp = settings.hostPort("AIS_TCP");
     }
@@ -206,6 +208,7 @@ public class AisService {
                     }
                 }
             }
+            history.position(report.mmsi(), now, report.lat(), report.lon(), report.sog(), report.cog(), ship.navStatus);
         }
         if (report.name() != null) {
             ship.name = report.name();
@@ -218,6 +221,9 @@ public class AisService {
         }
         if (report.destination() != null) {
             ship.destination = report.destination();
+        }
+        if (report.name() != null || report.callsign() != null || report.shipType() != null || report.destination() != null) {
+            history.details(report.mmsi(), ship.name, ship.callsign, ship.shipType, ship.destination);
         }
     }
 

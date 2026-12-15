@@ -79,12 +79,17 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.HEAD, "/**").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/documents/preview", "/api/preview", "/api/auth/password", "/api/auth/logout").authenticated()
                         // Routes: who may change or delete which route is checked against its owner in RouteService.
-                        .requestMatchers(HttpMethod.POST, "/api/routes", "/api/routes/plan", "/api/routes/avoid").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/routes", "/api/routes/plan", "/api/routes/avoid", "/api/routes/auto").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/routes/*").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/routes/*").authenticated()
                         // Watches and alerts: each account reaches only its own, checked in AlertService.
                         .requestMatchers(HttpMethod.POST, "/api/watches", "/api/watches/*/enabled", "/api/alerts/seen").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/watches/*").authenticated()
+                        // Flights and aircraft profiles: owner checks in FlightService and AircraftProfiles.
+                        .requestMatchers(HttpMethod.POST, "/api/flights", "/api/flights/plan", "/api/flights/ofp", "/api/flights/import",
+                                "/api/aircraft").authenticated()
+                        .requestMatchers(HttpMethod.PUT, "/api/flights/*").authenticated()
+                        .requestMatchers(HttpMethod.DELETE, "/api/flights/*", "/api/aircraft/*").authenticated()
                         // The briefing PDF: built from the same filters as the list, nothing stored.
                         .requestMatchers(HttpMethod.POST, "/api/briefing").authenticated()
                         // Anything not named above, such as PUT or DELETE on a path with no such action, is refused outright.

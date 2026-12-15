@@ -204,7 +204,7 @@
 
     // ---- Sections ----
 
-    var SECTIONS = ['users', 'log', 'feeds', 'terrain'];
+    var SECTIONS = ['users', 'log', 'feeds', 'terrain', 'navdata'];
     state.section = 'database';
 
     // ---- Feeds: the status of everything that arrives on its own ----
@@ -257,6 +257,7 @@
         $('section-log').hidden = name !== 'log';
         $('section-feeds').hidden = name !== 'feeds';
         $('section-terrain').hidden = name !== 'terrain';
+        $('section-navdata').hidden = name !== 'navdata';
         clearInterval(state.feedsTimer);
         clearInterval(state.terrainTimer);
         if (name === 'terrain') {
@@ -269,6 +270,7 @@
             state.feedsTimer = setInterval(loadFeeds, 10000);
             history.replaceState(null, '', '#feeds');
         }
+        if (name === 'navdata') { loadNavData(); history.replaceState(null, '', '#navdata'); }
         if (name === 'users') { loadUsers(); history.replaceState(null, '', '#users'); }
         if (name === 'log') { loadLog(false); history.replaceState(null, '', '#log'); }
         if (name === 'database' && state.table) { history.replaceState(null, '', '#' + encodeURIComponent(state.table)); }
@@ -425,6 +427,73 @@
     $('terrainScan').addEventListener('click', function () {
         request(ADMIN + 'terrain/scan', 'POST', {}).then(showTerrain).catch(function (e) { showError(e.message); });
     });
+
+    // ---- Navigation data: waypoints and airways for the flight planner ----
+
+    var NAV_SOURCES = { XPLANE: 'X-Plane', ARINC424: 'ARINC 424' };
+
+    function loadNavData() {
+        return getJson(ADMIN + 'navdata').then(showNavData).catch(function (e) { showError(e.message); });
+    }
+
+    function showNavData(counts) {
+        var table = $('navCounts');
+        table.textContent = '';
+        table.appendChild(el('thead', {}, [el('tr', {}, ['Source', 'Waypoints', 'Airway segments', 'Airways', ''].map(function (h) { return el('th', { text: h }); }))]));
+        var rows = [el('tr', {}, [el('td', { text: 'Built in (radio navaids)' }), el('td', { 'class': 'num', text: String(counts.navaids) }),
+            el('td', { text: '' }), el('td', { text: '' }), el('td', { text: '' })])];
+        Object.keys(NAV_SOURCES).forEach(function (source) {
+            var fixes = counts.fixes.filter(function (r) { return r.source === source; })[0];
+            var airways = counts.airwaySegments.filter(function (r) { return r.source === source; })[0];
+            if (!fixes && !airways) { return; }
+            rows.push(el('tr', {}, [
+                el('td', { text: NAV_SOURCES[source] }),
+                el('td', { 'class': 'num', text: fixes ? String(fixes.n) : '0' }),
+                el('td', { 'class': 'num', text: airways ? String(airways.n) : '0' }),
+                el('td', { 'class': 'num', text: airways ? String(airways.airways) : '0' }),
+                el('td', {}, [el('button', { type: 'button', 'class': 'danger small', text: 'Remove', onclick: function () {
+                    if (!confirm('Remove all ' + NAV_SOURCES[source] + ' waypoints and airways? Routes that name them can no longer be planned.')) { return; }
+                    request(ADMIN + 'navdata/' + source, 'DELETE').then(loadNavData).catch(function (e) { showError(e.message); });
+                } })])
+            ]));
+        });
+        table.appendChild(el('tbody', {}, rows));
+    }
+
+    function uploadNavData() {
+        var file = $('navFile').files[0];
+        if (!file) { return; }
+        var form = new FormData();
+        form.append('file', file);
+        $('navUpload').disabled = true;
+        $('navFile').disabled = true;
+        $('navProgress').textContent = 'Importing ' + file.name + ' (' + size(file.size) + ')…';
+        $('navResult').textContent = '';
+        fetch(ADMIN + 'navdata', { method: 'POST', credentials: 'same-origin', body: form,
+            headers: { Accept: 'application/json', 'X-XSRF-TOKEN': csrfToken() } }).then(function (response) {
+            if (response.status === 401) { location.replace('login.html'); throw new Error('Signed out'); }
+            return response.json().catch(function () { return {}; }).then(function (data) {
+                if (!response.ok) { throw new Error(data.error || (response.status === 413 ? 'The file is too large: send it gzipped or zipped.' : 'The server answered ' + response.status)); }
+                return data;
+            });
+        }).then(function (result) {
+            showError('');
+            $('navProgress').textContent = NAV_SOURCES[result.source] + ': ' + result.fixes + ' waypoints and ' + result.airwaySegments +
+                ' airway segments imported' + (result.skipped ? ', ' + result.skipped + ' lines skipped' : '') + '.';
+            (result.notes || []).forEach(function (n) { $('navResult').appendChild(el('p', { 'class': 'muted', text: n })); });
+            $('navFile').value = '';
+            return loadNavData();
+        }).catch(function (e) {
+            $('navProgress').textContent = '';
+            showError(e.message);
+        }).finally(function () {
+            $('navFile').disabled = false;
+            $('navUpload').disabled = !$('navFile').files.length;
+        });
+    }
+
+    $('navFile').addEventListener('change', function () { $('navUpload').disabled = !this.files.length; });
+    $('navUpload').addEventListener('click', uploadNavData);
 
     // ---- Users ----
 

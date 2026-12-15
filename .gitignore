@@ -14,6 +14,8 @@ target/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.venv/
+venv/
 node_modules/
 # CesiumJS for the 3D globe (22 MB): scripts\dev-setup.ps1 downloads it.
 src/main/resources/static/vendor/cesium/
@@ -47,6 +49,28 @@ warning-files/*
 /inbox/
 /weather/
 # Elevation grids and their import folder are under maps/ (ignored above), including downloaded tiles.
+# Map tiles written by scripts\map-download.py (anchored: the Java package .../tiles is code and stays included).
+/tiles/
+# Weather forecast files kept anywhere else.
+*.grib
+*.grib2
+*.grb
+*.grb2
+
+# ---- Navigation data and trips (licensed or personal; imported through the application, not kept here) ----
+# Airway and waypoint databases (X-Plane earth_*.dat, ARINC 424): usually licensed AIRAC data that may not be shared.
+/navdata/
+earth_*.dat
+*.arinc
+# Flown and sailed tracks, route exports and printed flight plans.
+*.gpx
+*.igc
+*.kml
+*.kmz
+*.rtz
+ofp-*.pdf
+# The reference data in src/main/resources/data (lanes, schemes, ports, navaids, aerodromes, magnetic model) is
+# small, freely licensed and needed for an offline build, so it is kept; scripts\get-route-data.py refreshes it.
 
 # ---- Backups, logs and leftovers ----
 backups/

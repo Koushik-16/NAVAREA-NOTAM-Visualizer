@@ -40,6 +40,7 @@
         <symbol id="i-map" viewBox="0 0 24 24"><path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2V6Zm6-2v14m6-12v14"/></symbol>
         <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4l2-2Zm4 4a2 2 0 0 0 4 0"/></symbol>
         <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+        <symbol id="i-plane" viewBox="0 0 24 24"><path d="M10.5 20.5 12 17l1.5 3.5M12 3c.8 0 1.5.7 1.5 1.5V9l7 4v2l-7-2v4l2 1.5V20L12 19l-3.5 1v-1.5l2-1.5v-4l-7 2v-2l7-4V4.5C10.5 3.7 11.2 3 12 3Z"/></symbol>
         <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></symbol>
     </defs>
 </svg>
@@ -55,6 +56,7 @@
             <button class="nav-btn" role="tab" aria-selected="false" data-tab="documents" type="button">Documents</button>
             <button class="nav-btn" role="tab" aria-selected="false" data-tab="plot" type="button">Plot</button>
             <button class="nav-btn" role="tab" aria-selected="false" data-tab="routes" type="button" title="Plan a route and see the warnings along it">Routes</button>
+            <button class="nav-btn" role="tab" aria-selected="false" data-tab="flights" type="button" title="Plan a flight: route, fuel, winds aloft and NOTAMs">Flights</button>
         </nav>
         <label class="search">
             <svg class="icon"><use href="#i-search"/></svg>
@@ -281,6 +283,28 @@
                             <option value="csv">CSV</option>
                         </select>
                     </div>
+                    <details class="fold rt-auto" id="laAuto">
+                        <summary><h3>Plan along the shipping lanes</h3></summary>
+                        <p class="muted">The shortest way by sea between ports or positions, along the world's shipping lanes, entering IMO traffic separation schemes in their proper lane (COLREG Rule 10). The result becomes the waypoints below, to change as you like.</p>
+                        <div class="grid2">
+                            <label class="field">From (port or position)
+                                <input class="input" id="laFrom" type="text" list="laPorts" autocomplete="off" placeholder="Mumbai, INBOM or 18-55N 072-50E">
+                            </label>
+                            <label class="field">To (port or position)
+                                <input class="input" id="laTo" type="text" list="laPorts" autocomplete="off" placeholder="Rotterdam, NLRTM or a position">
+                            </label>
+                        </div>
+                        <label class="field" title="Places to pass on the way, in order, separated by ;">By way of (optional)
+                            <input class="input" id="laVia" type="text" list="laPorts" autocomplete="off" placeholder="SGSIN; 05-50N 080-00E">
+                        </label>
+                        <datalist id="laPorts"></datalist>
+                        <div class="field"><span>Keep out of</span><div class="la-passages" id="laPassages"></div></div>
+                        <div class="row wrap">
+                            <button class="btn primary" id="laFind" type="button">Find the route</button>
+                            <label class="toggle-row"><input type="checkbox" id="laShowLanes"> Show lanes and schemes on the chart</label>
+                        </div>
+                        <div id="laResult" aria-live="polite"></div>
+                    </details>
                     <label class="field">Name <input class="input" id="rtName" type="text" maxlength="120" placeholder="Untitled route" autocomplete="off"></label>
                     <div class="grid3">
                         <label class="field">Departure (UTC)
@@ -288,6 +312,11 @@
                         </label>
                         <label class="field">Speed (kn) <input class="input" id="rtSpeed" type="number" min="0.1" max="60" step="0.1" value="12"></label>
                         <label class="field" title="Warnings with an area this close to the route, either side, are listed">Corridor (NM) <input class="input" id="rtCorridor" type="number" min="0" max="200" step="0.5" value="5"></label>
+                    </div>
+                    <div class="grid3">
+                        <label class="field" title="The ship's fuel consumption at its design speed, tonnes a day. Empty: no fuel estimate.">Fuel (t/day) <input class="input" id="rtFuel" type="number" min="0.1" max="1000" step="0.1" placeholder="e.g. 35"></label>
+                        <label class="field" title="The speed the consumption is for. Fuel at another speed goes with the cube of the speed.">at design speed (kn) <input class="input" id="rtDesignSpeed" type="number" min="0.1" max="60" step="0.1" placeholder="route speed"></label>
+                        <span></span>
                     </div>
                     <label class="toggle-row"><input type="checkbox" id="rtShared"> Share with everyone (they can open it, not change it)</label>
                     <details class="fold rt-notes"><summary><h3>Notes</h3></summary>
@@ -352,10 +381,143 @@
                         <div id="rtAvoidResult" aria-live="polite"></div>
                     </details>
 
+                    <details class="fold" id="laRuleFold">
+                        <summary><h3>Traffic separation (COLREG Rule 10)</h3><span class="fold-count" id="laRuleCount"></span></summary>
+                        <div id="laRule10"></div>
+                    </details>
+
+                    <details class="fold" id="laWxFold">
+                        <summary><h3>Weather and fuel on passage</h3></summary>
+                        <div id="laVoyage"></div>
+                    </details>
+
+                    <details class="fold" id="laPastFold">
+                        <summary><h3>Past voyages (AIS)</h3></summary>
+                        <p class="muted">Ships heard by the AIS receiver, with their tracks kept for the days set in devices.ini (AIS_KEEP_DAYS).</p>
+                        <div class="row">
+                            <input class="input" id="laShipQuery" type="search" placeholder="Ship name, call sign or MMSI" autocomplete="off" aria-label="Find a ship">
+                            <button class="btn" id="laShipFind" type="button">Find</button>
+                        </div>
+                        <div id="laShips"></div>
+                        <div id="laVoyages"></div>
+                    </details>
+
                     <details class="fold" open>
                         <summary><h3>Warnings along the route</h3><span class="fold-count" id="rtWarnCount"></span></summary>
                         <label class="toggle-row"><input type="checkbox" id="rtOnlyAtPass" checked> Only those in force when the ship passes</label>
                         <div id="rtWarnings"></div>
+                    </details>
+                </div>
+            </section>
+            <!-- Flights -->
+            <section class="page" id="page-flights" aria-label="Flight planner">
+                <div class="routes flights">
+                    <div class="row spread">
+                        <h2 id="flTitle">New flight</h2>
+                        <span class="muted" id="flOwner"></span>
+                    </div>
+                    <div class="row wrap">
+                        <button class="btn" id="flNew" type="button">New</button>
+                        <select class="input rt-open" id="flOpen" aria-label="Open a saved flight"><option value="">Open a saved flight…</option></select>
+                        <label class="btn" for="flImport" title="A flown track: GPX, KML, IGC or CSV (latitude, longitude, altitude, time)">Import a flown track</label>
+                        <input id="flImport" type="file" accept=".gpx,.kml,.igc,.csv,.txt" class="visually-hidden" tabindex="-1">
+                    </div>
+                    <label class="field">Name <input class="input" id="flName" type="text" maxlength="120" placeholder="Untitled flight" autocomplete="off"></label>
+                    <div class="grid3">
+                        <label class="field">Departure <input class="input" id="flDep" type="text" list="flPlaces" maxlength="40" autocomplete="off" placeholder="VABB"></label>
+                        <label class="field">Destination <input class="input" id="flDest" type="text" list="flPlaces" maxlength="40" autocomplete="off" placeholder="VIDP"></label>
+                        <label class="field">Alternate <input class="input" id="flAlt" type="text" list="flPlaces" maxlength="40" autocomplete="off" placeholder="VIJP"></label>
+                    </div>
+                    <datalist id="flPlaces"></datalist>
+                    <label class="field" title="As item 15 of the ICAO flight plan: waypoints, navaids, positions (2830N07712E), DCT, and airways between two points. Empty: direct.">Route
+                        <textarea class="input mono" id="flRoute" rows="2" maxlength="2000" placeholder="DCT  (or e.g. GUDUM W15 AKTIV DCT 2830N07712E)"></textarea>
+                    </label>
+                    <div class="grid3">
+                        <label class="field">Off-block time (UTC)
+                            <span class="row"><input class="input" id="flTime" type="datetime-local"><button class="btn small-btn" id="flNow" type="button" title="In 30 minutes">Now</button></span>
+                        </label>
+                        <label class="field">Aircraft <select class="input" id="flAircraft" aria-label="Aircraft"></select></label>
+                        <label class="field">Cruising level (FL) <input class="input" id="flLevel" type="number" min="5" max="600" step="5" value="100"></label>
+                    </div>
+                    <div class="grid3">
+                        <label class="field" title="Empty: the aircraft profile's cruise speed">Cruise TAS (kn) <input class="input" id="flTas" type="number" min="40" max="700" step="1" placeholder="profile"></label>
+                        <label class="field">Aircraft identification <input class="input mono" id="flCallsign" type="text" maxlength="7" placeholder="VTABC" autocomplete="off"></label>
+                        <label class="field">Rules and type
+                            <span class="row">
+                                <select class="input" id="flRules" aria-label="Flight rules" title="I IFR, V VFR, Y IFR then VFR, Z VFR then IFR"><option>I</option><option>V</option><option>Y</option><option>Z</option></select>
+                                <select class="input" id="flType" aria-label="Type of flight" title="S scheduled, N non-scheduled, G general aviation, M military, X other"><option>G</option><option>S</option><option>N</option><option>M</option><option>X</option></select>
+                            </span>
+                        </label>
+                    </div>
+                    <div class="grid3">
+                        <label class="field" title="Fuel carried beyond the minimum, in the aircraft's fuel unit">Extra fuel <input class="input" id="flExtra" type="number" min="0" step="1" value="0"></label>
+                        <label class="field" title="Share of trip fuel (at least 5 minutes of holding)">Contingency (%) <input class="input" id="flCont" type="number" min="0" max="20" step="0.5" value="5"></label>
+                        <label class="field" title="NOTAMs and warnings with an area this close to the route, either side">NOTAM corridor (NM) <input class="input" id="flCorridor" type="number" min="1" max="50" step="1" value="10"></label>
+                    </div>
+                    <div class="grid3">
+                        <label class="field">Persons on board <input class="input" id="flPob" type="number" min="0" max="999" step="1"></label>
+                        <label class="field">Remarks (RMK/) <input class="input" id="flRemarks" type="text" maxlength="300" autocomplete="off"></label>
+                        <span></span>
+                    </div>
+                    <label class="toggle-row"><input type="checkbox" id="flShared"> Share with everyone (they can open it, not change it)</label>
+                    <div class="row wrap">
+                        <button class="btn primary" id="flPlan" type="button">Plan</button>
+                        <button class="btn" id="flSave" type="button">Save</button>
+                        <button class="btn" id="flSaveCopy" type="button" hidden>Save as copy</button>
+                        <button class="btn" id="flOfp" type="button" title="Operational flight plan: nav log, fuel, NOTAMs and the ICAO flight plan">Flight plan PDF</button>
+                        <button class="btn" id="flFit" type="button">Zoom to</button>
+                        <button class="btn" id="flGlobe" type="button" title="Show the flight at its altitude on the 3D globe">On the globe</button>
+                        <button class="btn danger" id="flDelete" type="button" hidden>Delete</button>
+                        <span class="muted" id="flState"></span>
+                    </div>
+                    <div class="rt-summary" id="flSummary"></div>
+                    <div id="flNotes"></div>
+                    <details class="fold" open><summary><h3>Fuel</h3></summary><div id="flFuel"></div></details>
+                    <details class="fold" open><summary><h3>Navigation log</h3></summary>
+                        <div class="rt-table-wrap fl-log-wrap"><table class="rt-table fl-log" id="flLog"></table></div>
+                    </details>
+                    <details class="fold" open><summary><h3>NOTAMs and warnings</h3><span class="fold-count" id="flNotamCount"></span></summary>
+                        <label class="toggle-row"><input type="checkbox" id="flOnlyAffecting" checked> Only those that affect the flight (in force when passed, at its level)</label>
+                        <div id="flNotams"></div>
+                    </details>
+                    <details class="fold"><summary><h3>Weather</h3></summary><div id="flWeather"></div></details>
+                    <details class="fold"><summary><h3>ICAO flight plan</h3></summary>
+                        <pre class="fpl" id="flFpl"></pre>
+                        <button class="btn" id="flCopyFpl" type="button">Copy</button>
+                    </details>
+                    <details class="fold" id="flTripsFold" open><summary><h3>Trips</h3><span class="fold-count" id="flTripCount"></span></summary>
+                        <div class="row wrap">
+                            <select class="input" id="flTripKind" aria-label="Which trips"><option value="">Planned and flown</option><option value="PLANNED">Planned</option><option value="FLOWN">Flown</option></select>
+                            <label class="toggle-row"><input type="checkbox" id="flTripsOnMap"> Show them all on the chart</label>
+                        </div>
+                        <div id="flTrips"></div>
+                    </details>
+                    <details class="fold"><summary><h3>Aircraft profiles</h3></summary>
+                        <p class="muted">Your own aircraft, with the figures from its flight manual. Fuel figures are per hour, in the unit chosen.</p>
+                        <form id="acForm" class="ac-form">
+                            <div class="grid3">
+                                <label class="field">Name <input class="input" name="name" required maxlength="60"></label>
+                                <label class="field">ICAO type <input class="input mono" name="typeDesignator" required maxlength="4" placeholder="C182"></label>
+                                <label class="field">Wake <select class="input" name="wake"><option>L</option><option>M</option><option>H</option><option>J</option></select></label>
+                                <label class="field">Equipment (10a) <input class="input mono" name="equipment" value="SDFGY" maxlength="40"></label>
+                                <label class="field">Surveillance (10b) <input class="input mono" name="surveillance" value="C" maxlength="20"></label>
+                                <label class="field">Fuel unit <select class="input" name="fuelUnit"><option>KG</option><option>LB</option><option>L</option><option>USG</option></select></label>
+                                <label class="field">Cruise TAS (kn) <input class="input" name="cruiseTasKn" type="number" required min="40" max="700"></label>
+                                <label class="field">Cruise fuel / h <input class="input" name="cruiseFuelH" type="number" required min="0.1" step="0.1"></label>
+                                <label class="field">Ceiling (FL) <input class="input" name="ceilingFl" type="number" required min="10" max="600"></label>
+                                <label class="field">Climb TAS (kn) <input class="input" name="climbTasKn" type="number" required min="40" max="600"></label>
+                                <label class="field">Climb rate (ft/min) <input class="input" name="climbFpm" type="number" required min="100" max="8000"></label>
+                                <label class="field">Climb fuel / h <input class="input" name="climbFuelH" type="number" required min="0.1" step="0.1"></label>
+                                <label class="field">Descent TAS (kn) <input class="input" name="descentTasKn" type="number" required min="40" max="600"></label>
+                                <label class="field">Descent rate (ft/min) <input class="input" name="descentFpm" type="number" required min="100" max="8000"></label>
+                                <label class="field">Descent fuel / h <input class="input" name="descentFuelH" type="number" required min="0.1" step="0.1"></label>
+                                <label class="field">Taxi fuel <input class="input" name="taxiFuel" type="number" min="0" step="0.1" value="0"></label>
+                                <label class="field">Usable fuel <input class="input" name="maxFuel" type="number" required min="1" step="0.1"></label>
+                                <label class="field" title="30 for turbine aircraft, 45 for piston engines">Final reserve (min) <input class="input" name="reserveMin" type="number" min="10" max="120" value="30"></label>
+                            </div>
+                            <div class="row"><button class="btn primary" type="submit">Add the profile</button></div>
+                        </form>
+                        <div id="acList"></div>
                     </details>
                 </div>
             </section>
@@ -378,10 +540,27 @@
                 <button class="icon-btn map-btn" id="fitBtn" type="button" title="Zoom to the current results" aria-label="Zoom to results"><svg class="icon"><use href="#i-fit"/></svg></button>
                 <button class="icon-btn map-btn" id="gotoBtn" type="button" title="Go to a position (G)" aria-label="Go to a position" aria-expanded="false"><svg class="icon"><use href="#i-target"/></svg></button>
                 <button class="icon-btn map-btn" id="measureBtn" type="button" title="Measure distance" aria-label="Measure distance"><svg class="icon"><use href="#i-ruler"/></svg></button>
+                <button class="icon-btn map-btn" id="legBtn" type="button" title="Shortest leg between two airports, navaids or positions: distance and heading (L)" aria-label="Shortest leg" aria-expanded="false"><svg class="icon"><use href="#i-plane"/></svg></button>
                 <button class="icon-btn map-btn" id="timeBtn" type="button" title="Time slider: the warnings in force at one moment (T)" aria-label="Time slider" aria-pressed="false"><svg class="icon"><use href="#i-clock"/></svg></button>
                 <button class="icon-btn map-btn" id="globeBtn" type="button" title="3D globe with terrain and sea depth (3)" aria-label="3D globe" aria-pressed="false"><svg class="icon"><use href="#i-globe"/></svg></button>
                 <button class="icon-btn map-btn" id="layersBtn" type="button" title="Layers and display" aria-label="Layers and display" aria-expanded="false"><svg class="icon"><use href="#i-layers"/></svg></button>
             </div>
+
+            <form class="popover leg-panel" id="legPanel" hidden>
+                <h3>Shortest leg</h3>
+                <p class="muted">Type airports (ICAO or IATA), navaids, waypoints or positions, or click two places on the chart.</p>
+                <div class="grid2">
+                    <label class="field">From <input class="input" id="legFrom" type="text" autocomplete="off" placeholder="VABB or 19.09,72.87"></label>
+                    <label class="field">To <input class="input" id="legTo" type="text" autocomplete="off" placeholder="VIDP"></label>
+                </div>
+                <div class="row">
+                    <label class="field">Speed (kn, optional) <input class="input" id="legSpeed" type="number" min="1" max="2000" step="1"></label>
+                    <span class="field"><span>&nbsp;</span><button class="btn primary" type="submit">Show</button></span>
+                    <span class="field"><span>&nbsp;</span><button class="btn" id="legClear" type="button">Clear</button></span>
+                </div>
+                <div class="field-error" id="legError" hidden></div>
+                <dl class="kv" id="legResult"></dl>
+            </form>
 
             <form class="popover goto" id="gotoPanel" hidden>
                 <label for="gotoInput">Go to a position, in any format</label>
@@ -423,6 +602,8 @@
                     <input id="opacity" type="range" min="0.1" max="1" step="0.05" value="1">
                 </label>
                 <label class="toggle-row" title="Ships from an AIS receiver connected to the server (ports.ini AIS_UDP_PORT or devices.ini AIS_TCP)"><input type="checkbox" id="layerAis"> AIS ships <span class="muted" id="aisState"></span></label>
+                <label class="toggle-row" title="IMO traffic separation schemes and other routeing measures (OpenStreetMap), and the shipping-lane network when zoomed in"><input type="checkbox" id="layerLanes"> Shipping lanes and traffic separation</label>
+                <label class="toggle-row" title="Your planned and flown flights, and those shared with you, as great-circle curves"><input type="checkbox" id="layerFlights"> Flights (planned and flown)</label>
                 <h3>Weather</h3>
                 <div id="weatherBox">
                     <select class="input" id="weatherLayer" aria-label="Weather layer"><option value="">Off</option></select>
@@ -544,6 +725,7 @@
             <dt><kbd>M</kbd></dt><dd>Show or hide the side panel</dd>
             <dt><kbd>G</kbd></dt><dd>Go to a position</dd>
             <dt><kbd>T</kbd></dt><dd>Time slider</dd>
+            <dt><kbd>L</kbd></dt><dd>Shortest leg between two places: distance and courses</dd>
             <dt><kbd>3</kbd></dt><dd>3D globe on or off</dd>
             <dt><kbd>+</kbd> <kbd>−</kbd></dt><dd>Zoom the 3D globe in or out (also the mouse wheel, a touchpad pinch, or a double-click on a spot)</dd>
             <dt><kbd>U</kbd></dt><dd>Open files to see their warnings</dd>
@@ -564,6 +746,14 @@
         <p>NAVTEX receiver logs (ZCZC … NNNN) and the "NAVTEX warnings in force" lists of the National Hydrographic Office are read like any other file. A warning broadcast by several stations (HA16, JA57 …) is one warning with all their identifiers. Search for an identifier or a chart number to find it.</p>
         <h3>Routes</h3>
         <p>The Routes page plans a voyage: waypoints on the chart or typed in, legs along great circles or rhumb lines, turns as arcs, a speed per leg, and the departure time. It lists the warnings within the corridor either side of the route, with when the ship passes each and whether it is in force then. Play the voyage to watch the ship move along it; warnings in force near the ship light up. Routes are saved to the database, and can be shared and exported to ECDIS as RTZ.</p>
+        <h3>Shipping lanes and traffic separation</h3>
+        <p>Plan along the shipping lanes (Routes page) finds the shortest sea route between ports (UN/LOCODE or name) or positions over a world network of shipping lanes, through the canals and straits you allow. Where it meets an IMO traffic separation scheme it follows the lanes in their direction of traffic. The result becomes ordinary waypoints you can change. Every route, however made, is checked against COLREG Rule 10: going against the traffic flow, crossing a lane at a sharp angle, crossing a separation zone, and using inshore traffic zones. Shipping lanes (Layers) draws the schemes on the chart. Lanes are a planning aid from OpenStreetMap and Eurostat data: check against the official chart and notices to mariners.</p>
+        <h3>Fuel on passage</h3>
+        <p>Give a ship's fuel use per day at its design speed, and the route shows the fuel for the voyage at the planned speeds, with an allowance for head winds and seas from the loaded weather forecast.</p>
+        <h3>Flights</h3>
+        <p>The Flights page plans a flight between aerodromes (ICAO or IATA), navaids or positions, along an ICAO item 15 route (DCT, waypoints, positions such as 2830N07712E, and airways once an administrator has imported a navigation database). It gives the climb, cruise and descent, a navigation log with true and magnetic courses and headings (World Magnetic Model), winds and temperatures aloft from the loaded forecast, ground speeds and times, the fuel (taxi, trip, contingency, alternate, final reserve, extra), the NOTAMs and warnings at the flight's levels when it passes them, and the ICAO flight plan message. Flight plan PDF prints all of this. Planned flights are saved and can be shared; flown tracks (GPX, KML, IGC, CSV) can be imported. Trips are drawn as great-circle curves on the chart and at their altitudes on the 3D globe. The figures are for planning: check them against the aircraft's flight manual and official briefing.</p>
+        <h3>Shortest leg</h3>
+        <p>The plane button on the map (or L) gives the great-circle distance between two airports, navaids, waypoints or positions, with the initial and final true and magnetic courses, the rhumb-line distance, and the time at a speed you give. Type the two places or click them on the chart.</p>
         <h3>Avoiding warnings</h3>
         <p>On the Routes page, Avoid warnings finds a way round the warning areas in force when the ship would pass, keeping clear by the margin you choose. The new way is drawn in green; nothing changes until you choose Use this route.</p>
         <h3>Time slider</h3>
@@ -621,6 +811,8 @@
 <script src="js/vector-basemap.js"></script>
 <script src="js/app.js"></script>
 <script src="js/routes.js"></script>
+<script src="js/sealanes.js"></script>
+<script src="js/flights.js"></script>
 <script src="js/features.js"></script>
 <script src="js/globe.js"></script>
 </body>

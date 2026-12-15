@@ -454,6 +454,18 @@
         wavedir: [[0, '#cfe3ff'], [360, '#cfe3ff']]
     };
     var ARROW_LAYERS = { wind10m: true, wavedir: true };
+    // Upper levels: winds up to jet-stream speeds, and temperatures well below freezing.
+    var UPPER_WIND = [[0, '#3b6fd8'], [20, '#36c3c9'], [40, '#4fd06a'], [60, '#f2d33b'], [90, '#f2793b'], [120, '#d83b8f'], [160, '#8f3bd8']];
+    var UPPER_TEMP = [[-70, '#8f3bd8'], [-50, '#3b6fd8'], [-30, '#36c3c9'], [-10, '#4fd06a'], [0, '#f2d33b'], [15, '#f2793b'], [30, '#d83b3b']];
+
+    function rampFor(key) {
+        if (RAMPS[key]) { return RAMPS[key]; }
+        if (/^wind\d+$/.test(key)) { return UPPER_WIND; }
+        if (/^t\d+$/.test(key)) { return UPPER_TEMP; }
+        return RAMPS.wind10m;
+    }
+
+    function isArrowLayer(key) { return !!ARROW_LAYERS[key] || /^wind\d+$/.test(key); }
 
     var weather = { catalog: null, layer: null, source: null, request: null, timer: null, icons: {} };
 
@@ -463,7 +475,7 @@
     }
 
     function rampColor(key, value) {
-        var ramp = RAMPS[key] || RAMPS.wind10m;
+        var ramp = rampFor(key);
         if (value <= ramp[0][0]) { return hexToRgb(ramp[0][1]); }
         for (var i = 1; i < ramp.length; i++) {
             if (value <= ramp[i][0]) {
@@ -542,7 +554,7 @@
         box.textContent = '';
         box.hidden = !layer || layer.key === 'wavedir';
         if (box.hidden) { return; }
-        var ramp = RAMPS[layer.key] || RAMPS.wind10m;
+        var ramp = rampFor(layer.key);
         ramp.forEach(function (stop) {
             box.appendChild(app.el('span', {}, [app.el('i', { 'class': 'swatch', 'data-color': stop[1] }), app.el('span', { text: String(stop[0]) })]));
         });
@@ -556,7 +568,7 @@
         if (weather.request) { weather.request.abort(); weather.request = null; }
         if (!layer) { weather.source.clear(true); renderLegend(null); return; }
         renderLegend(layer);
-        var arrows = !!ARROW_LAYERS[layer.key];
+        var arrows = isArrowLayer(layer.key);
         var params = new URLSearchParams({ layer: layer.key, time: $('weatherTime').value, bbox: viewBbox(), max: arrows ? 32 : 70 });
         weather.request = new AbortController();
         app.getJson(API + 'weather/grid?' + params, weather.request.signal).then(function (grid) {
@@ -572,7 +584,7 @@
     function drawWeather(layer, grid) {
         var features = [];
         var half = grid.stepDegrees / 2;
-        var arrows = !!ARROW_LAYERS[layer.key];
+        var arrows = isArrowLayer(layer.key);
         grid.lats.forEach(function (lat, r) {
             grid.lons.forEach(function (lon, c) {
                 if (arrows) {

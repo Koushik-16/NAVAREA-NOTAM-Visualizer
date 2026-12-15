@@ -1,7 +1,9 @@
 package com.dpl.navnotam.route;
 
 import com.dpl.navnotam.parse.GeoMath;
+import com.dpl.navnotam.lanes.SeaLanes;
 import com.dpl.navnotam.search.WarningFilter;
+import com.dpl.navnotam.weather.WeatherService;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -43,7 +45,7 @@ public class RouteService {
 
     /** A route as the page sends it. departure is an ISO date-time or empty; version is the one read, for updates. */
     public record RouteInput(String name, Boolean shared, String notes, String departure, Double speedKn, Double corridorNm,
-                             List<WaypointInput> waypoints, Integer version) {
+                             List<WaypointInput> waypoints, Integer version, Double fuelTonnesPerDay, Double designSpeedKn) {
     }
 
     public record WaypointInput(String name, Double lat, Double lon, String legType, Double speedKn, Double turnRadiusNm) {
@@ -51,15 +53,20 @@ public class RouteService {
 
     /** A checked route: what is stored, and what the warnings along it are worked out from. */
     record Checked(String name, boolean shared, String notes, Instant departure, double speedKn, double corridorNm,
-                   List<RouteGeometry.Waypoint> waypoints, RouteGeometry.Result geometry) {
+                   List<RouteGeometry.Waypoint> waypoints, RouteGeometry.Result geometry, Double fuelTonnesPerDay,
+                   Double designSpeedKn) {
     }
 
     private final NamedParameterJdbcTemplate jdbc;
     private final TransactionTemplate transactions;
+    private final SeaLanes lanes;
+    private final WeatherService weather;
 
-    public RouteService(NamedParameterJdbcTemplate jdbc, TransactionTemplate transactions) {
+    public RouteService(NamedParameterJdbcTemplate jdbc, TransactionTemplate transactions, SeaLanes lanes, WeatherService weather) {
         this.jdbc = jdbc;
         this.transactions = transactions;
+        this.lanes = lanes;
+        this.weather = weather;
     }
 
     // ---- Checking what the page sent ----
@@ -134,8 +141,23 @@ public class RouteService {
             }
             waypoints.add(new RouteGeometry.Waypoint(wpName, w.lat(), w.lon(), legType, w.speedKn(), radius));
         }
+        Double fuelPerDay = input.fuelTonnesPerDay();
+        if (fuelPerDay != null && !(fuelPerDay > 0 && fuelPerDay <= 1000)) {
+            throw new IllegalArgumentException("The fuel consumption must be more than 0 and at most 1000 tonnes a day.");
+        }
+        Double designSpeed = input.designSpeedKn();
+        if (designSpeed != null && !(designSpeed > 0 && designSpeed <= MAX_SPEED_KN)) {
+            throw new IllegalArgumentException("The design speed must be more than 0 and at most " + (int) MAX_SPEED_KN + " knots.");
+        }
+        if (fuelPerDay != null && designSpeed == null) {
+            designSpeed = speed;
+        }
+        if (fuelPerDay == null) {
+            designSpeed = null;
+        }
         RouteGeometry.Result geometry = RouteGeometry.build(waypoints, speed);
-        return new Checked(name, Boolean.TRUE.equals(input.shared()), notes, departure, speed, corridor, waypoints, geometry);
+        return new Checked(name, Boolean.TRUE.equals(input.shared()), notes, departure, speed, corridor, waypoints, geometry,
+                fuelPerDay, designSpeed);
     }
 
     // ---- Reading ----
@@ -174,13 +196,16 @@ public class RouteService {
     private Map<String, Object> readable(long id, String user, boolean admin) {
         try {
             Map<String, Object> route = jdbc.queryForObject("""
-                    SELECT id, name, owner, shared, notes, departure, speed_kn, corridor_nm, length_nm, duration_h, updated_at, created_at, version
+                    SELECT id, name, owner, shared, notes, departure, speed_kn, corridor_nm, length_nm, duration_h, updated_at, created_at, version,
+                           fuel_t_per_day, design_speed_kn
                     FROM route WHERE id = :id
                     """, new MapSqlParameterSource("id", id), (rs, n) -> {
                 Map<String, Object> row = summary(rs, user);
                 row.put("notes", rs.getString("notes"));
                 row.put("createdAt", instant(rs, "created_at"));
                 row.put("version", rs.getInt("version"));
+                row.put("fuelTonnesPerDay", rs.getObject("fuel_t_per_day"));
+                row.put("designSpeedKn", rs.getObject("design_speed_kn"));
                 return row;
             });
             if (route != null && (Boolean.TRUE.equals(route.get("mine")) || Boolean.TRUE.equals(route.get("shared")) || admin)) {
@@ -214,8 +239,10 @@ public class RouteService {
         Checked route = check(input, true);
         Long id = transactions.execute(status -> {
             Long created = jdbc.queryForObject("""
-                    INSERT INTO route (name, owner, shared, notes, departure, speed_kn, corridor_nm, length_nm, duration_h, geom)
-                    VALUES (:name, :owner, :shared, :notes, :departure, :speed, :corridor, :length, :duration, ST_GeomFromText(:wkt, 4326))
+                    INSERT INTO route (name, owner, shared, notes, departure, speed_kn, corridor_nm, length_nm, duration_h, geom,
+                                       fuel_t_per_day, design_speed_kn)
+                    VALUES (:name, :owner, :shared, :notes, :departure, :speed, :corridor, :length, :duration, ST_GeomFromText(:wkt, 4326),
+                            :fuel, :designSpeed)
                     RETURNING id
                     """, routeParams(route).addValue("owner", user), Long.class);
             insertWaypoints(created, route.waypoints());
@@ -237,7 +264,7 @@ public class RouteService {
             int changed = jdbc.update("""
                     UPDATE route SET name = :name, shared = :shared, notes = :notes, departure = :departure, speed_kn = :speed,
                         corridor_nm = :corridor, length_nm = :length, duration_h = :duration, geom = ST_GeomFromText(:wkt, 4326),
-                        version = version + 1, updated_at = now()
+                        fuel_t_per_day = :fuel, design_speed_kn = :designSpeed, version = version + 1, updated_at = now()
                     WHERE id = :id AND version = :version
                     """, routeParams(route).addValue("id", id).addValue("version", input.version()));
             if (changed == 0) {
@@ -291,7 +318,9 @@ public class RouteService {
                 .addValue("corridor", route.corridorNm())
                 .addValue("length", route.geometry().lengthNm())
                 .addValue("duration", route.geometry().durationHours())
-                .addValue("wkt", route.geometry().lineWkt());
+                .addValue("wkt", route.geometry().lineWkt())
+                .addValue("fuel", route.fuelTonnesPerDay(), Types.DOUBLE)
+                .addValue("designSpeed", route.designSpeedKn(), Types.DOUBLE);
     }
 
     private void insertWaypoints(long routeId, List<RouteGeometry.Waypoint> waypoints) {
@@ -412,6 +441,15 @@ public class RouteService {
         out.put("waypoints", geometry.waypoints());
         out.put("warnings", rows);
         out.put("truncated", truncated);
+        // COLREG Rule 10: how the route meets traffic separation schemes and other IMO routeing measures.
+        List<double[]> sailed = new ArrayList<>(geometry.path().size());
+        for (RouteGeometry.PathPoint p : geometry.path()) {
+            sailed.add(new double[] {p.lat(), p.lon(), p.nm()});
+        }
+        out.put("rule10", lanes.check(sailed));
+        out.put("rule10Available", lanes.featureCount() > 0);
+        // Wind and seas at the times the ship is there, and the fuel for the voyage.
+        out.put("voyage", VoyageWeather.assess(geometry, start, weather, route.fuelTonnesPerDay(), route.designSpeedKn()));
         return out;
     }
 

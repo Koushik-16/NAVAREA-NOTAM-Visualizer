@@ -34,7 +34,7 @@ final class TileFolder implements TileSource {
     private static final int MAX_ZOOM_LEVEL = 30;
     /** The extent is measured at the most detailed zoom with no more than this many columns, so a huge folder is not listed whole. */
     private static final int MAX_COLUMNS_TO_MEASURE = 512;
-    private static final int MAX_FILES_TO_SIZE = 200_000;
+    private static final int MAX_FILES_TO_SIZE = 200_0000;
     private static final int VECTOR_TILE_SIZE = 512;
 
     private final Path root;
@@ -247,17 +247,17 @@ final class TileFolder implements TileSource {
     }
 
     private static long sizeOf(Path dir) throws IOException {
-        long[] total = {0};
+        
         try (Stream<Path> files = Files.walk(dir)) {
-            files.filter(Files::isRegularFile).limit(MAX_FILES_TO_SIZE).forEach(f -> {
+            return files.filter(Files::isRegularFile).mapToLong(path -> {
                 try {
-                    total[0] += Files.size(f);
+                    return Files.size(path);
                 } catch (IOException e) {
-                    // A file that vanished meanwhile is not counted.
+                    throw new java.io.UncheckedIOException(e);
                 }
-            });
+            }).sum();
         }
-        return total[0];
+        
     }
 
     /** name, scheme and bounds from mb-util / tippecanoe metadata.json, or the scheme of a gdal2tiles folder. */

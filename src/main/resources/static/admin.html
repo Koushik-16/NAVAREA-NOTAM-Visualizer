@@ -19,6 +19,7 @@
             <button type="button" class="section-btn" data-section="log">Security log</button>
             <button type="button" class="section-btn" data-section="feeds">Feeds</button>
             <button type="button" class="section-btn" data-section="terrain">Terrain</button>
+            <button type="button" class="section-btn" data-section="navdata">Navigation data</button>
         </nav>
     </div>
     <span id="summary" class="muted"></span>
@@ -148,6 +149,28 @@
         <p class="muted" id="terrainSummary"></p>
         <input type="search" class="grid-filter" id="terrainFilter" placeholder="Find a grid by name or source" aria-label="Find a grid">
         <div class="scroll-x"><table id="terrainGrids"></table></div>
+    </section>
+</main>
+
+<main class="page" id="section-navdata" hidden>
+    <section class="panel">
+        <h2>Waypoints and airways</h2>
+        <p class="muted">The flight planner always knows the world's aerodromes and radio navaids. For airways (such as W15 or UL425)
+            and named waypoints in a route, import a navigation database: X-Plane <code>earth_fix.dat</code> and <code>earth_awy.dat</code>
+            (version 1100 or the older 640 layout), or an ARINC 424 file. A new import of one kind replaces the earlier one of that kind.
+            Files over 50 MB: send them gzipped (.gz) or in a .zip. Use a current AIRAC cycle: airways change every 28 days.</p>
+        <div class="form-row">
+            <label class="file-pick">Navigation file
+                <input type="file" id="navFile" accept=".dat,.txt,.pc,.gz,.zip">
+            </label>
+            <button type="button" class="primary" id="navUpload" disabled>Import</button>
+        </div>
+        <p class="muted" id="navProgress" aria-live="polite"></p>
+        <div id="navResult"></div>
+    </section>
+    <section class="panel">
+        <h2>In the database</h2>
+        <div class="scroll-x"><table id="navCounts"></table></div>
     </section>
 </main>
 

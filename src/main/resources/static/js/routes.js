@@ -38,9 +38,11 @@
     var pathLayer, wpLayer, handleLayer, corridorLayer, warnLayer, shipLayer, detourLayer, modify;
     var detour = null;
     var detourRequest = null;
+    var planHooks = [];
 
     function blankRoute() {
-        return { id: null, version: null, mine: true, owner: null, name: '', shared: false, notes: '', departure: '', speedKn: 12, corridorNm: 5, waypoints: [] };
+        return { id: null, version: null, mine: true, owner: null, name: '', shared: false, notes: '', departure: '', speedKn: 12, corridorNm: 5,
+            fuelTonnesPerDay: null, designSpeedKn: null, waypoints: [] };
     }
 
     // ---- Navigation on the sphere: the same formulas as RouteGeometry.java and GeoMath.java ----
@@ -789,6 +791,8 @@
             departure: start === null ? null : new Date(start).toISOString(),
             speedKn: routeSpeed(),
             corridorNm: corridorNm(),
+            fuelTonnesPerDay: Number($('rtFuel').value) > 0 ? Number($('rtFuel').value) : null,
+            designSpeedKn: Number($('rtDesignSpeed').value) > 0 ? Number($('rtDesignSpeed').value) : null,
             version: route.version,
             waypoints: route.waypoints.map(function (w) {
                 return { name: w.name || null, lat: w.lat, lon: w.lon, legType: legTypeOf(w), speedKn: Number(w.speedKn) > 0 ? Number(w.speedKn) : null, turnRadiusNm: Number(w.turnRadiusNm) || 0 };
@@ -813,6 +817,7 @@
             warnSource.clear(true);
             corridorSource.clear(true);
             renderWarnings();
+            planHooks.forEach(function (hook) { hook(null); });
             return;
         }
         planRequest = new AbortController();
@@ -826,6 +831,7 @@
             drawWarnings();
             renderWarnings();
             renderVoyage();
+            planHooks.forEach(function (hook) { hook(result); });
         }).catch(function (error) {
             if (error.name === 'AbortError') { return; }
             $('rtWarnings').textContent = '';
@@ -1201,6 +1207,7 @@
             id: saved.id || null, version: saved.version || null, mine: saved.id ? !!saved.mine : true, owner: saved.owner || null,
             name: saved.name || '', shared: !!saved.shared, notes: saved.notes || '',
             departure: saved.departure || '', speedKn: saved.speedKn || 12, corridorNm: saved.corridorNm === undefined ? 5 : saved.corridorNm,
+            fuelTonnesPerDay: saved.fuelTonnesPerDay || null, designSpeedKn: saved.designSpeedKn || null,
             waypoints: (saved.waypoints || []).map(function (w) {
                 return { name: w.name || '', lat: w.lat, lon: w.lon, legType: legTypeOf(w), speedKn: w.speedKn || null, turnRadiusNm: w.turnRadiusNm || 0 };
             })
@@ -1210,6 +1217,8 @@
         $('rtNotes').value = route.notes;
         $('rtSpeed').value = route.speedKn;
         $('rtCorridor').value = route.corridorNm;
+        $('rtFuel').value = route.fuelTonnesPerDay || '';
+        $('rtDesignSpeed').value = route.designSpeedKn || '';
         $('rtDeparture').value = route.departure ? new Date(route.departure).toISOString().slice(0, 16) : '';
         selected = -1;
         dirty = false;
@@ -1526,7 +1535,7 @@
         $('rtSave').addEventListener('click', function () { save(false); });
         $('rtSaveCopy').addEventListener('click', function () { save(true); });
         $('rtDelete').addEventListener('click', remove);
-        ['rtSpeed', 'rtCorridor', 'rtDeparture'].forEach(function (id) {
+        ['rtSpeed', 'rtCorridor', 'rtDeparture', 'rtFuel', 'rtDesignSpeed'].forEach(function (id) {
             $(id).addEventListener('change', function () { changed(); });
         });
         ['rtName', 'rtNotes'].forEach(function (id) {
@@ -1582,6 +1591,27 @@
         createLayers();
         wire();
         app.onPageShown(onPageShown);
+        // What js/sealanes.js uses: put waypoints in, hear about each plan, and the route as it stands.
+        window.NavRoutes = {
+            setWaypoints: function (waypoints, name) {
+                if (!editable()) { newRoute(false); if (!editable()) { return false; } }
+                if (route.waypoints.length && !window.confirm('Replace the ' + route.waypoints.length + ' waypoints of this route?')) { return false; }
+                route.waypoints = waypoints.slice(0, MAX_WAYPOINTS).map(function (w) {
+                    return { name: w.name || '', lat: clampLat(w.lat), lon: normalized(w.lon), legType: w.legType === 'RL' ? 'RL' : 'GC', speedKn: w.speedKn || null, turnRadiusNm: w.turnRadiusNm || 0 };
+                });
+                if (name && !$('rtName').value.trim()) { $('rtName').value = name.slice(0, 120); }
+                selected = -1;
+                setAddMode(false);
+                changed();
+                fitRoute();
+                return true;
+            },
+            onPlan: function (hook) { planHooks.push(hook); },
+            plan: function () { return plan; },
+            departureTime: departureTime,
+            parsePosition: parsePosition,
+            isActive: isActive
+        };
         applyRoute(blankRoute());
         var wanted = app.hashParam('route');
         if (wanted) { openRoute(wanted); }

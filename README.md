@@ -74,7 +74,7 @@ These need no network. Their settings are in `devices.ini` next to `ports.ini`; 
 |---|---|
 | Inbox folder | Copy warning files (any accepted type) into `inbox\`. Every 15 seconds, files that have stopped changing are read and stored, then moved to `inbox\done\<date>\`, or to `inbox\failed\<date>\` with a `.reason.txt`. |
 | NAVTEX receiver | `NAVTEX_SERIAL_PORT=COM3` and `NAVTEX_BAUD`, or `NAVTEX_TCP=host:port`. Each `ZCZC … NNNN` message is stored as it arrives. `NAVTEX_SUBJECTS` (default `ABCDL`) chooses which subject letters are kept, so forecasts and "no message" broadcasts are not stored. |
-| AIS receiver | `AIS_TCP=host:port` in `devices.ini`, or `AIS_UDP_PORT` in `ports.ini` (this one listens on the network). Ships appear under Layers, AIS ships; one inside a warning area in force is drawn in red. Nothing is stored. |
+| AIS receiver | `AIS_TCP=host:port` in `devices.ini`, or `AIS_UDP_PORT` in `ports.ini` (this one listens on the network). Ships appear under Layers, AIS ships; one inside a warning area in force is drawn in red. Positions are kept for `AIS_KEEP_DAYS` (30; 0 keeps none, at most one a minute per ship) for past voyages on the Routes page. |
 | OCR | Scanned PDFs and pictures are read with Tesseract. The English language data is `.dev\tessdata\eng.traineddata` (`scripts\dev-setup.ps1` downloads it). |
 | Weather | Copy GRIB2 files into `weather\`: GFS, ECMWF open data or WAVEWATCH III, with 10 m wind, gusts, sea-level pressure, 2 m temperature, wave height, period and direction. They appear under Layers, Weather. Download them on a computer with a network, for example from NOAA NOMADS (`filter_gfs_0p25.pl`, `filter_gfswave.pl`) for your area. |
 | 3D globe | The globe button on the map. Terrain is `maps\terrain\*.dem` with its `.json`, finest first: see *Terrain for the 3D globe* below. The picture draped over it is a raster `.mbtiles` map, or the built-in Natural Earth picture. |
@@ -122,6 +122,46 @@ On a computer without the internet, run it elsewhere with `--to D:\dem` and copy
 **What the 3D globe needs.** A browser with WebGL 2: Chrome or Edge 100 or newer. Any graphics card from the last ten years works, including those built into the processor (Intel UHD/Iris, AMD Radeon graphics). A separate card (NVIDIA GeForce or AMD Radeon with 2 GB or more) makes it smooth with many warnings and height exaggeration. Without a graphics card the browser draws in software: it works, slowly. 8 GB of memory or more is advised. On the server, the terrain as installed takes about 3 GB of disk and is read through the operating system's file cache, so it adds little memory; a grid is opened once and its tiles are made on request.
 
 **Libraries.** CesiumJS 1.148 (Apache 2.0, in `src\main\resources\static\vendor\cesium`, downloaded by `dev-setup.ps1`), Tess4J 5.22 with Tesseract (Apache 2.0), jSerialComm 2.11 (Apache 2.0 / LGPL 3), and a GRIB2 reader written for this application. Terrain: ETOPO1 and ETOPO 2022 (NOAA, public domain) and Copernicus DEM (see *Terrain for the 3D globe*).
+
+## Shipping lanes and flight planning
+
+### Sea routes along the shipping lanes
+
+On the Routes page, **Plan along the shipping lanes** finds the shortest sea route between two ports (UN/LOCODE such as `INBOM`, or a name) or positions, with stops on the way. It runs over a world network of shipping lanes and through the canals and straits you allow (Suez, Panama, Malacca, Bab-el-Mandeb, Gibraltar, Dover, Kiel, Corinth, Bering, Magellan, the Northwest and Northeast passages). Where the route meets an IMO **traffic separation scheme** it joins the traffic lane for its direction and keeps out of the separation zones. The result becomes ordinary editable waypoints, so it can be saved, shared, checked for warnings and exported to ECDIS (RTZ) or GPS (GPX) like any route.
+
+Every route, however it was made, is checked against **COLREG Rule 10**: going against the traffic flow of a lane, crossing a lane more than 20° off a right angle, crossing a separation zone or line, entering inshore traffic zones, precautionary areas and deep-water routes. Findings are listed under *Traffic separation* and marked on the chart. *Shipping lanes* under Layers draws the schemes (lanes with arrows in the direction of traffic) and, closer in, the lane network.
+
+With a fuel use per day at a design speed, the route gives the fuel for the voyage at the planned speeds (cube law), with a rough allowance for head wind and seas from the loaded weather forecast (`weather\`). *Past voyages* shows ships' tracks stored from the AIS receiver; any of them can be taken as a new route.
+
+These are planning aids. The lanes come from OpenStreetMap seamarks, which are not an official chart: check the route against the official ENC and notices to mariners. The OpenStreetMap data has gaps: about 2,800 routeing measures are mapped worldwide (967 traffic lanes), and some schemes lack parts, for example the inshore traffic zone on the French side of the Dover Strait, so a route there may follow the coast without the check objecting. Crossings into or out of a scheme within 20 NM of the departure or arrival are reported as information, since leaving or reaching a port beside a scheme means crossing it.
+
+### Flight planning
+
+The **Flights** page plans a flight between aerodromes (ICAO or IATA code), navaids or positions, along an ICAO item 15 route: `DCT`, waypoints, navaids, positions (`2830N07712E`, `28N077E`) and airways (`GUDUM W15 AKTIV`) once a navigation database has been imported. Choose a generic aircraft type (C172 to B77W) or add your own profile with figures from its flight manual. A plan gives:
+
+* climb, cruise and descent with top of climb and top of descent;
+* a navigation log with true course, magnetic variation (World Magnetic Model 2025), magnetic course, wind and temperature aloft (from GRIB2 forecasts with pressure levels in `weather\`; still air without them), TAS, wind correction, true and magnetic heading, ground speed, distances, times, ETAs and fuel;
+* fuel: taxi, trip, contingency (percentage, at least 5 minutes of holding), alternate, final reserve (30 or 45 minutes of holding), extra, block, endurance and fuel at landing;
+* the NOTAMs and warnings within the corridor of the route and at the aerodromes, with when the flight passes each, whether it is in force then, and whether its vertical limits include the flight's level there;
+* the ICAO flight plan message (FPL), to copy, and the whole as an operational flight plan PDF.
+
+Planned flights are saved, can be shared and opened again; flown tracks are imported from GPX, KML, IGC or CSV (latitude, longitude, altitude in feet, time). Trips are drawn as great-circle curves on the chart (planned dashed blue, flown orange) and at their altitudes on the 3D globe. The plane button on the map (key `L`) gives the shortest leg between two airports, navaids or positions: great-circle distance, initial and final true and magnetic courses, rhumb line and time at a given speed.
+
+**Airways and waypoints:** administrators import them under Admin, *Navigation data*: X-Plane `earth_fix.dat` and `earth_awy.dat` (1100 or 640 layout, for example from X-Plane's `Resources/default data` or a Navigraph/Aerosoft cycle you are licensed for) or an ARINC 424 file. A file over 50 MB must be sent gzipped or in a zip. An import replaces the earlier one of the same kind. AIRAC data changes every 28 days; the application does not know whether yours is current.
+
+The plans are estimates for planning and training. They do not replace the aircraft's flight manual, an approved flight planning system or an official pre-flight briefing.
+
+### Reference data
+
+`scripts\get-route-data.py` downloads the data these features use into `src\main\resources\data` (run it on a computer with a network, then build): `marnet` (lane network), `tss` (traffic separation schemes), `ports`, `navaids`, `aerodromes` and `wmm`. Run it with one or more step names to refresh only those.
+
+| File | Source and licence |
+|---|---|
+| `marnet.tsv.gz` | Eurostat SeaRoute maritime network (from Oak Ridge National Laboratory), EUPL-1.2 |
+| `tss.tsv.gz` | OpenStreetMap seamarks (`seamark:type=separation_*`, inshore traffic zones, precautionary areas), © OpenStreetMap contributors, ODbL 1.0 |
+| `ports.tsv.gz` | UN/LOCODE (UNECE), the ports that have positions, from the `datasets/un-locode` copy on GitHub |
+| `aerodromes.tsv.gz`, `navaids.tsv.gz` | OurAirports, public domain |
+| `WMM.COF` | NOAA/NCEI World Magnetic Model 2025, public domain (valid to the end of 2029) |
 
 ## Accounts and security
 
@@ -495,6 +535,15 @@ All paths are relative to the context path. Filters shared by the warning endpoi
 | `GET`, `POST api/watches`; `POST api/watches/{id}/enabled`; `DELETE api/watches/{id}` | Your watches (an area as GeoJSON, or a saved route) |
 | `GET api/alerts?unseen=&limit=`, `POST api/alerts/seen` (`{ids}`, empty for all) | Alerts from your watches |
 | `GET api/ais` | Ships heard by the AIS receiver |
+| `GET api/ais/history?q=`, `GET api/ais/history/{mmsi}?from=&to=` | Ships with stored positions, and their voyages (split at gaps over 6 hours) |
+| `GET api/sealanes/info`, `GET api/sealanes?west=&south=&east=&north=&network=` | Lane data loaded, passages; schemes (and the lane network) in a box as GeoJSON |
+| `GET api/ports?q=` | Ports by UN/LOCODE or name |
+| `POST api/routes/auto` | Shortest route along the lanes: `{from, to, via, avoid}`, each place `{port}` or `{lat, lon}`; returns waypoints, stores nothing |
+| `GET api/nav/search?q=`, `GET api/nav/leg?from=&to=&speedKn=` | Aerodromes, navaids and waypoints; the shortest leg between two of them or positions |
+| `GET`, `POST api/aircraft`; `DELETE api/aircraft/{id}` | Generic and your own aircraft profiles |
+| `POST api/flights/plan`, `POST api/flights/ofp` | A flight plan (nav log, fuel, weather, NOTAMs, FPL), and the same as a PDF; store nothing |
+| `GET`, `POST api/flights`; `GET`, `PUT`, `DELETE api/flights/{id}`; `POST api/flights/import` (multipart `file`, `name`, `shared`) | Your and shared flights; flown tracks |
+| `GET`, `POST api/admin/navdata` (multipart `file`); `DELETE api/admin/navdata/{XPLANE\|ARINC424}` | **Administrators.** Waypoints and airways |
 | `GET api/weather`, `GET api/weather/grid?layer=&time=&bbox=&max=` | Weather layers and times; values on a grid |
 | `GET api/terrain`, `GET api/terrain/{level}/{x}/{y}?v=` | Terrain grids, their `version` and `credits`; 65 x 65 heights (int16) per tile, geographic tiling. With the current `v`, a tile may be kept for a day. |
 | `GET api/admin/feeds` | **Administrators.** Status of the NAVTEX and AIS receivers, inbox, OCR, weather and terrain |
@@ -542,4 +591,4 @@ With 300,000 synthetic warnings and 300,000 shapes on a desktop PC, using the lo
 
 ## Updating reference data
 
-`scripts/update-aerodromes.py` rebuilds the aerodrome list from the public-domain [OurAirports](https://ourairports.com/data/) `airports.csv`. OpenLayers 10.6.1 (BSD-2-Clause) is bundled in `static/vendor/ol`.
+`scripts/update-aerodromes.py` rebuilds the aerodrome list from the public-domain [OurAirports](https://ourairports.com/data/) `airports.csv`. `scripts/get-route-data.py` refreshes the sea lane, port, navaid and magnetic model data (see *Shipping lanes and flight planning*). OpenLayers 10.6.1 (BSD-2-Clause) is bundled in `static/vendor/ol`.

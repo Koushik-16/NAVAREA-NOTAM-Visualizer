@@ -24,7 +24,7 @@
     var app = null;
     var $ = function (id) { return document.getElementById(id); };
 
-    var globe = { on: false, widget: null, loading: null, terrain: null, overlay: null, warnings: null, ships: null,
+    var globe = { on: false, widget: null, loading: null, terrain: null, overlay: null, warnings: null, ships: null, flights: null, flightList: [],
         request: null, aisTimer: null, tiles: new Map(), handler: null, zoomFrame: 0, viewKey: null };
 
     // ---- Loading Cesium on first use ----
@@ -442,8 +442,10 @@
         });
         globe.warnings = new Cesium.CustomDataSource('warnings');
         globe.ships = new Cesium.CustomDataSource('ships');
+        globe.flights = new Cesium.CustomDataSource('flights');
         widget.dataSources.add(globe.warnings);
         widget.dataSources.add(globe.ships);
+        widget.dataSources.add(globe.flights);
 
         globe.handler = new Cesium.ScreenSpaceEventHandler(widget.scene.canvas);
         globe.handler.setInputAction(function (click) {
@@ -499,6 +501,7 @@
                 cameraFromMap();
                 loadWarnings();
                 loadShips();
+                drawFlights();
                 clearInterval(globe.aisTimer);
                 globe.aisTimer = setInterval(function () { if (!document.hidden) { loadShips(); } }, 10000);
                 button.setAttribute('aria-pressed', 'true');
@@ -524,6 +527,54 @@
         app.map.updateSize();
     }
 
+    // ---- Flights at their altitudes (from js/flights.js) ----
+
+    /** Each flight: { name, color, points: [[lat, lon, altitude ft], ...] }. Exaggeration lifts them with the terrain. */
+    function drawFlights() {
+        if (!globe.widget || !globe.flights) { return; }
+        var Cesium = window.Cesium;
+        var entities = globe.flights.entities;
+        var exaggeration = Number($('globeExaggeration').value) || 1;
+        entities.suspendEvents();
+        entities.removeAll();
+        globe.flightList.forEach(function (flight) {
+            if (!flight.points || flight.points.length < 2) { return; }
+            var flat = [];
+            flight.points.forEach(function (p) { flat.push(p[1], p[0], Math.max(0, (p[2] || 0) * FT * exaggeration)); });
+            var color = Cesium.Color.fromCssColorString(flight.color || '#4fb3ff');
+            entities.add({ name: flight.name, polyline: { positions: Cesium.Cartesian3.fromDegreesArrayHeights(flat), width: 3,
+                material: new Cesium.PolylineOutlineMaterialProperty({ color: color, outlineColor: Cesium.Color.BLACK, outlineWidth: 1 }) } });
+            // A curtain down to the ground shows the climb and descent.
+            if (flight.curtain) {
+                entities.add({ wall: { positions: Cesium.Cartesian3.fromDegreesArrayHeights(flat), material: color.withAlpha(0.18), outline: false } });
+            }
+            var first = flight.points[0];
+            entities.add({ position: Cesium.Cartesian3.fromDegrees(first[1], first[0], Math.max(0, (first[2] || 0) * FT * exaggeration)),
+                label: { text: flight.name, font: '12px sans-serif', fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 3,
+                    style: Cesium.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cesium.Cartesian2(0, -14), disableDepthTestDistance: Number.POSITIVE_INFINITY } });
+        });
+        entities.resumeEvents();
+        globe.widget.scene.requestRender();
+    }
+
+    function flyToFlights() {
+        if (!globe.widget || !globe.flights || !globe.flights.entities.values.length) { return; }
+        globe.widget.camera.flyTo({ destination: boundingRectangle(), duration: 1.2 });
+    }
+
+    function boundingRectangle() {
+        var Cesium = window.Cesium;
+        var west = 180, south = 90, east = -180, north = -90;
+        globe.flightList.forEach(function (f) {
+            (f.points || []).forEach(function (p) {
+                var lon = ((p[1] + 540) % 360) - 180;
+                west = Math.min(west, lon); east = Math.max(east, lon);
+                south = Math.min(south, p[0]); north = Math.max(north, p[0]);
+            });
+        });
+        return Cesium.Rectangle.fromDegrees(west - 1, Math.max(-89, south - 1), east + 1, Math.min(89, north + 1));
+    }
+
     /** The globe as a PNG, for the briefing PDF: drawn now and read at once, before the browser clears it. */
     function capture() {
         return new Promise(function (resolve) {
@@ -542,11 +593,25 @@
             isOn: function () { return globe.on; },
             capture: capture,
             /** The Cesium widget once the globe has been opened (for tools and checks), otherwise null. */
-            widget: function () { return globe.widget; }
+            widget: function () { return globe.widget; },
+            /** Flights to draw at their altitudes; with show, the globe opens and flies to them. */
+            setFlights: function (list, show) {
+                globe.flightList = list || [];
+                if (show && !globe.on) {
+                    var wait = setInterval(function () {
+                        if (globe.on && globe.widget) { clearInterval(wait); drawFlights(); flyToFlights(); }
+                    }, 200);
+                    setTimeout(function () { clearInterval(wait); }, 30000);
+                    setGlobe(true);
+                    return;
+                }
+                drawFlights();
+                if (show) { flyToFlights(); }
+            }
         };
         $('globeBtn').addEventListener('click', function () { setGlobe(!globe.on); });
         $('globeImagery').addEventListener('change', function () { if (globe.widget) { applyImagery(); } });
-        $('globeExaggeration').addEventListener('input', function () { if (globe.widget) { applyExaggeration(); } });
+        $('globeExaggeration').addEventListener('input', function () { if (globe.widget) { applyExaggeration(); drawFlights(); } });
         $('globeVolumes').addEventListener('change', loadWarnings);
         $('globeLight').addEventListener('change', function () {
             if (!globe.widget) { return; }
