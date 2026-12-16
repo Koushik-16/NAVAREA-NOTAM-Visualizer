@@ -37,7 +37,7 @@ public class MbtilesService {
     }
 
     private static final Logger log = LoggerFactory.getLogger(MbtilesService.class);
-    private static final List<String> UPLOADABLE = List.of(".mbtiles", ".pmtiles");
+    private static final List<String> UPLOADABLE = List.of(".mbtiles", ".pmtiles", ".tiff", ".tif");
 
     private final Map<String, TileSource> maps = new ConcurrentHashMap<>();
     private final Path configuredDefault;
@@ -130,6 +130,9 @@ public class MbtilesService {
         if (name.endsWith(".pmtiles")) {
             return "PMTILES";
         }
+        if (GeoTiffMap.looksLike(path)) {
+            return "GEOTIFF";
+        }
         return ImageMap.looksLike(path) ? "IMAGE" : null;
     }
 
@@ -155,6 +158,7 @@ public class MbtilesService {
                 yield TileFolder.open(tiles, id, label(path));
             }
             case "IMAGE" -> ImageMap.open(path, id);
+            case "GEOTIFF" -> GeoTiffMap.open(path, id);
             default -> throw new MbtilesFile.InvalidMapException("This is not a map this application reads.");
         };
     }
@@ -287,8 +291,11 @@ public class MbtilesService {
         Path part = mapsDir.resolve(UUID.randomUUID() + ".part");
         try {
             copyWithLimit(body, part);
-            if (filename.toLowerCase(Locale.ROOT).endsWith(".pmtiles")) {
+            String lower = filename.toLowerCase(Locale.ROOT);
+            if (lower.endsWith(".pmtiles")) {
                 PmtilesFile.inspect(part);
+            } else if (lower.endsWith(".tif") || lower.endsWith(".tiff")) {
+                GeoTiffMap.open(part, "upload").close();
             } else {
                 MbtilesFile.inspect(part, "upload");
             }
@@ -350,8 +357,8 @@ public class MbtilesService {
         String lower = name.toLowerCase(Locale.ROOT);
         String extension = UPLOADABLE.stream().filter(lower::endsWith).findFirst().orElse(null);
         if (extension == null || name.length() <= extension.length()) {
-            throw new IllegalArgumentException("Choose a .mbtiles or .pmtiles file. A folder of tiles, or a picture with its world file, "
-                    + "is copied into the maps folder on the server instead.");
+            throw new IllegalArgumentException("Choose a .mbtiles, .pmtiles or GeoTIFF (.tif) map, or shapes as a zipped shapefile or .geojson. "
+                    + "A folder of tiles, or a picture with its world file, is copied into the maps folder on the server instead.");
         }
         return name.length() > 200 ? name.substring(name.length() - 200) : name;
     }

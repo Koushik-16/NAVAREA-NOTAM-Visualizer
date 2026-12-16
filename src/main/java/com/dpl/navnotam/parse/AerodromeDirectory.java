@@ -98,6 +98,24 @@ public class AerodromeDirectory {
         };
     }
 
+    /**
+     * Aerodromes inside a box, larger ones first, at most max. small: include small airfields, heliports and
+     * seaplane bases; otherwise only large and medium airports.
+     */
+    public java.util.List<Aerodrome> within(double west, double south, double east, double north, boolean small, int max) {
+        java.util.List<Aerodrome> out = new java.util.ArrayList<>();
+        for (Aerodrome a : byIcao.values()) {
+            if (a.lat() < south || a.lat() > north || !(west <= east ? a.lon() >= west && a.lon() <= east : a.lon() >= west || a.lon() <= east)) {
+                continue;
+            }
+            if (small || rank(a.type()) <= 1) {
+                out.add(a);
+            }
+        }
+        out.sort(java.util.Comparator.comparingInt((Aerodrome a) -> rank(a.type())).thenComparing(Aerodrome::icao));
+        return out.size() > max ? out.subList(0, max) : out;
+    }
+
     /** The aerodrome nearest a position within maxNm (heliports last), or empty. */
     public Optional<Aerodrome> nearest(double lat, double lon, double maxNm) {
         Aerodrome best = null;

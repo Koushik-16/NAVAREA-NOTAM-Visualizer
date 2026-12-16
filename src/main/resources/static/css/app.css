@@ -845,7 +845,7 @@ textarea.input { font: 12px/1.5 var(--mono); resize: vertical; }
 .rt-table td { padding: 3px 4px; border-top: 1px solid var(--border); white-space: nowrap; vertical-align: middle; }
 .rt-table .input { padding: 3px 5px; font-size: 12px; }
 .rt-table td.wp { display: flex; flex-direction: column; gap: 2px; padding: 4px; }
-.rt-table td.wp .input { width: 240px; }
+.rt-table td.wp .input { width: 200px; }
 .rt-table input.pos { font-family: var(--mono); font-size: 11.5px; }
 .rt-table input.num { width: 54px; }
 .rt-table select.input { width: 62px; }
@@ -904,6 +904,26 @@ textarea.input { font: 12px/1.5 var(--mono); resize: vertical; }
 .fl-kind.flown { color: #ff9f1c; }
 .ac-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 .ac-row { padding: 5px 2px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+
+/* Port calls and flight stops, each with its time */
+.la-calls, .fl-stops { display: flex; flex-direction: column; gap: 4px; }
+.la-call { display: grid; grid-template-columns: 1fr 70px auto auto; gap: 6px; align-items: center; }
+.fl-stop { display: grid; grid-template-columns: 90px 1fr 70px auto auto; gap: 6px; align-items: center; }
+.la-call .input, .fl-stop .input { min-width: 0; }
+.soon-hours { flex-wrap: wrap; gap: 4px; line-height: 1.8; }
+.soon-hours select.input { width: auto; padding: 2px 6px; }
+.soon-card { border-left-style: dashed; }
+.fl-sector-row td { background: var(--surface-3); color: var(--text); font-weight: 600; font-family: inherit; }
+.fl-special-row td { color: var(--muted); font-style: italic; }
+.fl-sectors td { font-family: var(--mono); font-size: 11.5px; }
+
+/* A menu at a place on the chart */
+.pick-menu { position: absolute; z-index: 20; display: flex; flex-direction: column; gap: 2px; min-width: 190px; max-width: 280px; padding: 8px 10px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); font-size: 13px; }
+.pick-menu .pick-title { font-weight: 600; overflow-wrap: anywhere; }
+.pick-menu .pick-facts { color: var(--muted); font-size: 11.5px; margin-bottom: 4px; white-space: pre-line; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; }
+.overlay-swatch { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; border: 1px solid #000; vertical-align: -1px; }
+.pick-menu .link-btn { text-align: left; padding: 3px 0; }
 
 /* The shortest leg on the chart */
 .popover.leg-panel { width: 320px; max-height: calc(100% - 48px); overflow-y: auto; }

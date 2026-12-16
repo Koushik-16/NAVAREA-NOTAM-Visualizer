@@ -159,7 +159,9 @@ public class FlightService {
                 input.destination().strip().toUpperCase(Locale.ROOT),
                 c.alternate() == null ? null : input.alternate().strip().toUpperCase(Locale.ROOT), c.route(), c.offBlock().toString(),
                 c.aircraft().id(), c.cruiseFl(), c.cruiseTas(), c.rules(), c.type(), c.callsign(), c.extraFuel(), c.contingencyPct(),
-                c.corridorNm(), c.persons(), c.remarks(), Boolean.TRUE.equals(input.shared()), null);
+                c.corridorNm(), c.persons(), c.remarks(), Boolean.TRUE.equals(input.shared()), null,
+                c.stops().stream().map(s -> new FlightPlanner.StopInput(s.text(), s.route(), s.groundMinutes())).toList(),
+                c.holdsText().isEmpty() ? null : c.holdsText());
         Map<String, Object> fuel = (Map<String, Object>) plan.get("fuel");
         List<double[]> path = (List<double[]>) plan.get("path");
         return new MapSqlParameterSource()

@@ -7,9 +7,11 @@ there into a terrain grid within a minute; files left there while it is stopped 
     python.bat scripts\\get-dem.py cop30 72 15 74 19           Copernicus GLO-30 (1 arc-second, about 30 m)
     python.bat scripts\\get-dem.py etopo15 60 0 105 30         ETOPO 2022 (15 arc-seconds, about 450 m), land and sea floor
     python.bat scripts\\get-dem.py cop90 --list                 how many tiles and how much, without downloading
+    python.bat scripts\\get-dem.py cop30 60 5 98 26 --coast      only the tiles on a coast (land with sea beside it)
 
 Options: --list (count only), --jobs N (downloads at once, default 4), --to FOLDER (somewhere else, for example a
-USB stick for an offline computer: copy its files into that computer's maps\\terrain\\import).
+USB stick for an offline computer: copy its files into that computer's maps\\terrain\\import), --coast (Copernicus
+only: just the tiles along the coast, where the warnings are, for 30 m detail without the whole interior).
 
 Copernicus DEM is land only: its sea is at 0 m, so the globe shows the sea depths of a coarser grid there
 (ETOPO1 is already installed; etopo15 is finer). Tiles already converted, or already waiting, are skipped,
@@ -89,9 +91,14 @@ def hemi(value, positive, negative, width):
     return (positive if value >= 0 else negative) + str(abs(value)).zfill(width)
 
 
-def copernicus_tiles(source, west, south, east, north, cache):
-    """Every land tile of the area, from the list of tiles that exist (sea-only tiles are not made)."""
+def copernicus_tiles(source, west, south, east, north, cache, coast=False):
+    """Every land tile of the area, from the list of tiles that exist (sea-only tiles are not made). coast: only the
+    tiles with a sea-only tile beside them (including diagonally), which hold the coastline."""
     spec = SOURCES[source]
+
+    def name_of(lat, lon):
+        lon = ((lon + 180) % 360) - 180
+        return "Copernicus_DSM_COG_%s_%s_00_%s_00_DEM" % (spec["code"], hemi(lat, "N", "S", 2), hemi(lon, "E", "W", 3))
     list_file = cache / (source + "-tileList.txt")
     if not list_file.exists() or time.time() - list_file.stat().st_mtime > 30 * 86400:
         list_file.write_bytes(fetch(spec["base"] + "tileList.txt"))
@@ -102,6 +109,9 @@ def copernicus_tiles(source, west, south, east, north, cache):
             ns, ew = hemi(lat, "N", "S", 2), hemi(lon, "E", "W", 3)
             name = "Copernicus_DSM_COG_%s_%s_00_%s_00_DEM" % (spec["code"], ns, ew)
             if name not in existing:
+                continue
+            if coast and all(name_of(lat + dy, lon + dx) in existing or abs(lat + dy) > 89
+                             for dy in (-1, 0, 1) for dx in (-1, 0, 1)):
                 continue
             tiles.append({
                 "id": "%s-%s%s" % (source, ns.lower(), ew.lower()),
@@ -225,11 +235,12 @@ def main():
         sys.exit(__doc__)
     source = args.pop(0)
     list_only = "--list" in args
+    coast = "--coast" in args
     jobs, target = 4, None
     rest = []
     i = 0
     while i < len(args):
-        if args[i] == "--list":
+        if args[i] in ("--list", "--coast"):
             pass
         elif args[i] == "--jobs" and i + 1 < len(args):
             jobs = max(1, min(8, int(args[i + 1])))
@@ -253,7 +264,7 @@ def main():
     cache.mkdir(parents=True, exist_ok=True)
 
     tiles = etopo_tiles(west, south, east, north) if source == "etopo15" else \
-        copernicus_tiles(source, west, south, east, north, cache)
+        copernicus_tiles(source, west, south, east, north, cache, coast)
     failed_folder = terrain / "import" / "failed"
     wanted = []
     for tile in tiles:

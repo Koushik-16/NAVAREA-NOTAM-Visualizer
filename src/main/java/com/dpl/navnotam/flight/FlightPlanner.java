@@ -37,17 +37,42 @@ public class FlightPlanner {
     static final double TAXI_OUT_MIN = 10;
     static final double HOLD_FLOW_SHARE = 0.8;
     static final int MAX_NOTAMS = 500;
+    static final int MAX_STOPS = 8;
+    static final double SOON_HOURS = com.dpl.navnotam.route.RouteService.SOON_HOURS;
+    static final int MAX_GROUND_MINUTES = 24 * 60;
+    static final int MAX_HOLDS = 20;
+    static final int MAX_HOLD_MINUTES = 240;
+    /** Ground time at a stop when none is given: a typical turnaround. */
+    static final int DEFAULT_GROUND_MINUTES = 45;
 
-    /** A flight as the page sends it. Fuel figures are in the aircraft profile's unit. */
+    /**
+     * A flight as the page sends it. Fuel figures are in the aircraft profile's unit. stops: landings on the way, each
+     * with the route to it and the time on the ground there (the route field is then the last sector's). holds:
+     * holding at fixes on the route, as "PAXIM 15, AKTIV 10" (minutes).
+     */
     public record FlightInput(String name, String departure, String destination, String alternate, String route,
                               String departureTime, String aircraft, Integer cruiseFl, Double cruiseTasKn, String flightRules,
                               String flightType, String callsign, Double extraFuel, Double contingencyPct, Double corridorNm,
-                              Integer persons, String remarks, Boolean shared, Integer version) {
+                              Integer persons, String remarks, Boolean shared, Integer version, List<StopInput> stops, String holds) {
+    }
+
+    /** A landing on the way: the aerodrome, the route to it from the previous one, and the minutes on the ground there. */
+    public record StopInput(String place, String route, Integer groundMinutes) {
+    }
+
+    record Stop(NavData.Point place, String text, String route, int groundMinutes) {
     }
 
     record Checked(String name, NavData.Point departure, NavData.Point destination, NavData.Point alternate, String route,
                    Instant offBlock, AircraftProfiles.Profile aircraft, int cruiseFl, double cruiseTas, String rules, String type,
-                   String callsign, double extraFuel, double contingencyPct, double corridorNm, Integer persons, String remarks) {
+                   String callsign, double extraFuel, double contingencyPct, double corridorNm, Integer persons, String remarks,
+                   List<Stop> stops, Map<String, Double> holds, String holdsText) {
+
+        /** One sector of a flight with stops: from one place to the next, with no stops of its own. */
+        Checked sector(NavData.Point from, NavData.Point to, NavData.Point alternateHere, String routeHere, Instant offBlockHere) {
+            return new Checked(name, from, to, alternateHere, routeHere, offBlockHere, aircraft, cruiseFl, cruiseTas, rules, type, callsign,
+                    extraFuel, contingencyPct, corridorNm, persons, remarks, List.of(), holds, holdsText);
+        }
     }
 
     /** A point of the planned flight, including the top of climb and top of descent. */
@@ -90,12 +115,47 @@ public class FlightPlanner {
         NavData.Point departure = place(in.departure(), "departure", true);
         NavData.Point destination = place(in.destination(), "destination", true);
         NavData.Point alternate = in.alternate() == null || in.alternate().isBlank() ? null : place(in.alternate(), "alternate", true);
-        String route = in.route() == null ? "" : in.route().strip().toUpperCase(Locale.ROOT).replaceAll("\\s+", " ");
-        if (route.length() > 2000) {
-            throw new IllegalArgumentException("The route can be at most 2000 characters.");
+        String route = routeText(in.route(), "The route");
+        List<StopInput> givenStops = in.stops() == null ? List.of() : in.stops();
+        if (givenStops.size() > MAX_STOPS) {
+            throw new IllegalArgumentException("A flight can have at most " + MAX_STOPS + " stops.");
         }
-        if (!route.matches("[A-Z0-9 /.,+-]*")) {
-            throw new IllegalArgumentException("The route has characters a flight plan cannot carry.");
+        List<Stop> stops = new ArrayList<>();
+        for (int i = 0; i < givenStops.size(); i++) {
+            StopInput s = givenStops.get(i);
+            String label = "Stop " + (i + 1);
+            if (s == null) {
+                throw new IllegalArgumentException(label + " is empty.");
+            }
+            NavData.Point at = place(s.place(), label.toLowerCase(Locale.ROOT), true);
+            int ground = s.groundMinutes() == null ? DEFAULT_GROUND_MINUTES : s.groundMinutes();
+            if (ground < 0 || ground > MAX_GROUND_MINUTES) {
+                throw new IllegalArgumentException(label + ": the time on the ground must be 0 to " + MAX_GROUND_MINUTES + " minutes.");
+            }
+            stops.add(new Stop(at, s.place().strip().toUpperCase(Locale.ROOT), routeText(s.route(), label + ": the route"), ground));
+        }
+        Map<String, Double> holds = new LinkedHashMap<>();
+        String holdsText = in.holds() == null ? "" : in.holds().strip().toUpperCase(Locale.ROOT);
+        if (holdsText.length() > 400) {
+            throw new IllegalArgumentException("The holds can be at most 400 characters.");
+        }
+        for (String item : holdsText.split("[,;\\n]+")) {
+            String h = item.strip();
+            if (h.isEmpty()) {
+                continue;
+            }
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("([A-Z0-9]{2,11})[ /]+(\\d{1,3})(?:\\s*MIN)?").matcher(h);
+            if (!m.matches()) {
+                throw new IllegalArgumentException("Give each hold as a fix and minutes, such as PAXIM 15.");
+            }
+            int minutes = Integer.parseInt(m.group(2));
+            if (minutes < 1 || minutes > MAX_HOLD_MINUTES) {
+                throw new IllegalArgumentException("A hold is 1 to " + MAX_HOLD_MINUTES + " minutes.");
+            }
+            holds.merge(m.group(1), (double) minutes, Double::sum);
+            if (holds.size() > MAX_HOLDS) {
+                throw new IllegalArgumentException("At most " + MAX_HOLDS + " holds.");
+            }
         }
         Instant offBlock;
         if (in.departureTime() == null || in.departureTime().isBlank()) {
@@ -155,7 +215,19 @@ public class FlightPlanner {
             throw new IllegalArgumentException("Remarks are at most 300 letters, digits, spaces and / . , + -");
         }
         return new Checked(name, departure, destination, alternate, route, offBlock, aircraft, fl, tas, rules, type, callsign, extra,
-                contingency, corridor, in.persons(), remarks);
+                contingency, corridor, in.persons(), remarks, List.copyOf(stops), holds, String.join(", ", holds.entrySet().stream()
+                .map(e -> e.getKey() + " " + Math.round(e.getValue())).toList()));
+    }
+
+    private static String routeText(String text, String what) {
+        String route = text == null ? "" : text.strip().toUpperCase(Locale.ROOT).replaceAll("\\s+", " ");
+        if (route.length() > 2000) {
+            throw new IllegalArgumentException(what + " can be at most 2000 characters.");
+        }
+        if (!route.matches("[A-Z0-9 /.,+-]*")) {
+            throw new IllegalArgumentException(what + " has characters a flight plan cannot carry.");
+        }
+        return route;
     }
 
     /** An aerodrome by its ICAO code, a navaid or waypoint, or a position. */
@@ -198,7 +270,164 @@ public class FlightPlanner {
         return plan(check(input, user, false));
     }
 
+    @SuppressWarnings("unchecked")
     Map<String, Object> plan(Checked f) {
+        if (!f.stops().isEmpty()) {
+            return journey(f);
+        }
+        Map<String, Object> plan = planSector(f);
+        noteUnusedHolds(f, List.of(plan), (List<String>) plan.get("notes"));
+        return plan;
+    }
+
+    /**
+     * A flight with stops: each sector planned on its own (its own fuel, flight plan and NOTAMs), the next one leaving
+     * after the time on the ground; then the whole journey put together for the chart, the nav log and the list of
+     * NOTAMs. The alternate is for the last sector.
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> journey(Checked f) {
+        List<Map<String, Object>> sectors = new ArrayList<>();
+        NavData.Point from = f.departure();
+        Instant offBlock = f.offBlock();
+        for (int k = 0; k <= f.stops().size(); k++) {
+            boolean last = k == f.stops().size();
+            NavData.Point to = last ? f.destination() : f.stops().get(k).place();
+            String route = last ? f.route() : f.stops().get(k).route();
+            Map<String, Object> sector = planSector(f.sector(from, to, last ? f.alternate() : null, route, offBlock));
+            sector.put("sector", k + 1);
+            if (!last) {
+                int ground = f.stops().get(k).groundMinutes();
+                sector.put("groundMinutesAfter", ground);
+                offBlock = Instant.parse((String) sector.get("landing")).plus(Duration.ofMinutes(ground));
+                from = to;
+            }
+            sectors.add(sector);
+        }
+        Map<String, Object> first = sectors.get(0);
+        Map<String, Object> lastSector = sectors.get(sectors.size() - 1);
+        Instant takeOff = Instant.parse((String) first.get("takeOff"));
+        double distance = 0;
+        long flightMinutes = 0;
+        double windSum = 0;
+        List<Map<String, Object>> log = new ArrayList<>();
+        List<double[]> path = new ArrayList<>();
+        Map<Long, Map<String, Object>> notams = new LinkedHashMap<>();
+        List<String> notes = new ArrayList<>();
+        List<String> fpls = new ArrayList<>();
+        double burn = 0;
+        double fuelUsed = 0;
+        for (Map<String, Object> s : sectors) {
+            int number = (int) s.get("sector");
+            double offsetNm = distance;
+            double offsetH = (Instant.parse((String) s.get("takeOff")).toEpochMilli() - takeOff.toEpochMilli()) / 3_600_000.0;
+            double sectorNm = ((Number) s.get("distanceNm")).doubleValue();
+            distance += sectorNm;
+            flightMinutes += ((Number) s.get("flightMinutes")).longValue();
+            windSum += sectorNm * ((Number) s.get("averageWindComponentKn")).doubleValue();
+            Map<String, Object> fuel = (Map<String, Object>) s.get("fuel");
+            burn += ((Number) fuel.get("trip")).doubleValue() + ((Number) fuel.get("taxi")).doubleValue();
+            double usedBefore = fuelUsed;
+            for (Map<String, Object> row : (List<Map<String, Object>>) s.get("navLog")) {
+                Map<String, Object> copy = new LinkedHashMap<>(row);
+                copy.put("sector", number);
+                copy.put("cumulativeNm", round(((Number) row.get("cumulativeNm")).doubleValue() + offsetNm, 1));
+                copy.put("fuelUsed", round(((Number) row.get("fuelUsed")).doubleValue() + usedBefore, 1));
+                fuelUsed = ((Number) copy.get("fuelUsed")).doubleValue();
+                log.add(copy);
+            }
+            Object ground = s.get("groundMinutesAfter");
+            if (ground != null) {
+                Map<String, Object> destination = (Map<String, Object>) s.get("destination");
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("sector", number);
+                row.put("from", destination.get("ident"));
+                row.put("to", destination.get("ident"));
+                row.put("toName", destination.get("name"));
+                row.put("toKind", "STOP");
+                row.put("via", "GROUND");
+                row.put("lat", destination.get("lat"));
+                row.put("lon", destination.get("lon"));
+                row.put("phase", "GROUND");
+                row.put("altitudeFt", destination.get("elevationFt") == null ? 0 : Math.round(((Number) destination.get("elevationFt")).doubleValue()));
+                row.put("distanceNm", 0.0);
+                row.put("cumulativeNm", round(distance, 1));
+                row.put("legMinutes", ((Number) ground).doubleValue());
+                row.put("eta", Instant.parse((String) s.get("landing")).plus(Duration.ofMinutes(((Number) ground).longValue())).toString());
+                row.put("legFuel", 0.0);
+                row.put("fuelUsed", round(fuelUsed, 1));
+                log.add(row);
+            }
+            for (double[] point : (List<double[]>) s.get("path")) {
+                path.add(new double[] {point[0], point[1], point[2], round(point[3] + offsetNm, 1), round(point[4] + offsetH, 4)});
+            }
+            for (Map<String, Object> n : (List<Map<String, Object>>) s.get("notams")) {
+                Map<String, Object> copy = new LinkedHashMap<>(n);
+                copy.put("sector", number);
+                if (copy.get("alongNm") != null) {
+                    copy.put("alongNm", round(((Number) copy.get("alongNm")).doubleValue() + offsetNm, 1));
+                }
+                Map<String, Object> known = notams.get((Long) n.get("id"));
+                // A warning met on several sectors is listed once: where it affects the flight, or else where first met.
+                if (known == null || (!Boolean.TRUE.equals(known.get("affects")) && Boolean.TRUE.equals(copy.get("affects")))) {
+                    notams.put((Long) n.get("id"), copy);
+                }
+            }
+            for (String n : (List<String>) s.get("notes")) {
+                notes.add("Sector " + number + ": " + n);
+            }
+            fpls.add((String) s.get("fpl"));
+        }
+        // Keep the journey's ground stops apart from the waypoints of each sector on the path for the chart.
+        List<Map<String, Object>> notamList = new ArrayList<>(notams.values());
+        notamList.sort((x, y) -> {
+            int a = Boolean.compare((boolean) y.get("affects"), (boolean) x.get("affects"));
+            if (a != 0) {
+                return a;
+            }
+            return String.valueOf(x.get("eta")).compareTo(String.valueOf(y.get("eta")));
+        });
+        Map<String, Object> fuel = new LinkedHashMap<>((Map<String, Object>) first.get("fuel"));
+        fuel.put("journeyBurn", round(burn, 1));
+        Map<String, Object> weather = new LinkedHashMap<>((Map<String, Object>) first.get("weather"));
+        Map<String, Object> lastWeather = (Map<String, Object>) lastSector.get("weather");
+        weather.put("destination", lastWeather.get("destination"));
+        weather.put("alternate", lastWeather.get("alternate"));
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("departure", first.get("departure"));
+        out.put("destination", lastSector.get("destination"));
+        out.put("alternate", lastSector.get("alternate"));
+        out.put("aircraft", f.aircraft());
+        out.put("cruiseFl", f.cruiseFl());
+        out.put("topOfClimbNm", first.get("topOfClimbNm"));
+        out.put("topOfDescentNm", lastSector.get("topOfDescentNm"));
+        out.put("highestFt", sectors.stream().mapToLong(s -> ((Number) s.get("highestFt")).longValue()).max().orElse(0));
+        out.put("distanceNm", round(distance, 1));
+        out.put("directNm", round(FlightGeo.distanceNm(f.departure().lat(), f.departure().lon(), f.destination().lat(), f.destination().lon()), 1));
+        out.put("offBlock", first.get("offBlock"));
+        out.put("takeOff", first.get("takeOff"));
+        out.put("landing", lastSector.get("landing"));
+        out.put("flightMinutes", flightMinutes);
+        out.put("journeyMinutes", Math.round((Instant.parse((String) lastSector.get("landing")).toEpochMilli()
+                - Instant.parse((String) first.get("offBlock")).toEpochMilli()) / 60_000.0));
+        out.put("alternateNm", lastSector.get("alternateNm"));
+        out.put("alternateMinutes", lastSector.get("alternateMinutes"));
+        out.put("averageWindComponentKn", distance == 0 ? 0 : Math.round(windSum / distance));
+        out.put("navLog", log);
+        out.put("fuel", fuel);
+        out.put("path", path);
+        out.put("weather", weather);
+        out.put("notams", notamList);
+        out.put("fpl", String.join("\n\n", fpls));
+        out.put("magneticModel", first.get("magneticModel"));
+        noteUnusedHolds(f, sectors, notes);
+        out.put("notes", notes);
+        out.put("sectors", sectors);
+        return out;
+    }
+
+    private Map<String, Object> planSector(Checked f) {
         List<String> notes = new ArrayList<>();
         RouteParser.Result parsed = new RouteParser(nav).parse(f.route(), f.departure(), f.destination());
         notes.addAll(parsed.notes());
@@ -249,6 +478,7 @@ public class FlightPlanner {
         // Flying it, a piece at a time.
         Instant takeOff = f.offBlock().plus(Duration.ofMinutes((long) TAXI_OUT_MIN));
         List<Chunk> chunks = new ArrayList<>();
+        java.util.Set<String> heldAt = new java.util.HashSet<>();
         boolean windMissing = false;
         boolean windFound = false;
         boolean strongCrosswind = false;
@@ -309,7 +539,19 @@ public class FlightPlanner {
                         Math.toDegrees(wca), gs, flow * h, var));
                 hours += h;
             }
+            // Holding at this fix: time and fuel at the holding fuel flow, at the level the flight is at there.
+            Double holdMinutes = "PSEUDO".equals(b.kind()) ? null : f.holds().get(b.ident());
+            if (holdMinutes != null && !heldAt.contains(b.ident())) {
+                heldAt.add(b.ident());
+                double h = holdMinutes / 60.0;
+                double alt = altitudeAt(b.along(), toc, tod, total, depElev, destElev, topFt);
+                double holdTas = Math.min(f.cruiseTas(), ac.descentTasKn());
+                chunks.add(new Chunk(b.along(), b.along(), hours, hours + h, b.lat(), b.lon(), alt, "HOLD", 0, holdTas, 0, 0, null, null,
+                        0, 0, ac.cruiseFuelH() * HOLD_FLOW_SHARE * h, Double.NaN));
+                hours += h;
+            }
         }
+
         if (!windFound) {
             notes.add("No upper-air forecast covers this flight (Layers > Weather, upper levels): headings and times are for still air.");
         } else if (windMissing) {
@@ -331,7 +573,14 @@ public class FlightPlanner {
             Node a = nodes.get(i - 1);
             Node b = nodes.get(i);
             List<Chunk> in = new ArrayList<>();
+            Chunk hold = null;
             for (Chunk c : chunks) {
+                if (c.phase().equals("HOLD")) {
+                    if (Math.abs(c.startNm() - b.along()) < 1e-6 && hold == null && !"PSEUDO".equals(b.kind())) {
+                        hold = c;
+                    }
+                    continue;
+                }
                 if (c.startNm() >= a.along() - 1e-6 && c.endNm() <= b.along() + 1e-6) {
                     in.add(c);
                 }
@@ -396,6 +645,27 @@ public class FlightPlanner {
             row.put("legFuel", round(legFuel, 1));
             row.put("fuelUsed", round(fuelSoFar, 1));
             log.add(row);
+            if (hold != null) {
+                fuelSoFar += hold.fuel();
+                Map<String, Object> held = new LinkedHashMap<>();
+                held.put("from", b.ident());
+                held.put("to", b.ident());
+                held.put("toName", "Holding at " + b.ident());
+                held.put("toKind", "HOLD");
+                held.put("via", "HOLD");
+                held.put("lat", round(b.lat(), 5));
+                held.put("lon", round(FlightGeo.normalized(b.lon()), 5));
+                held.put("phase", "HOLD");
+                held.put("altitudeFt", Math.round(hold.altFt() / 10.0) * 10);
+                held.put("tasKn", Math.round(hold.tas()));
+                held.put("distanceNm", 0.0);
+                held.put("cumulativeNm", round(b.along(), 1));
+                held.put("legMinutes", round((hold.endH() - hold.startH()) * 60, 1));
+                held.put("eta", takeOff.plusSeconds(Math.round(hold.endH() * 3600)).toString());
+                held.put("legFuel", round(hold.fuel(), 1));
+                held.put("fuelUsed", round(fuelSoFar, 1));
+                log.add(held);
+            }
         }
 
         // Fuel (ICAO Annex 6 / Doc 9976 headings).
@@ -449,6 +719,13 @@ public class FlightPlanner {
                 double alt = altitudeAt(s, toc, tod, total, depElev, destElev, topFt);
                 path.add(new double[] {round(p[0], 5), round(lon, 5), Math.round(alt), round(s, 1), round(hoursAt(chunks, s), 4)});
             }
+            for (Chunk c : chunks) {
+                if (c.phase().equals("HOLD") && Math.abs(c.startNm() - b.along()) < 1e-6 && !"PSEUDO".equals(b.kind())) {
+                    double[] here = path.get(path.size() - 1);
+                    path.add(new double[] {here[0], here[1], here[2], here[3], round(c.endH(), 4)});
+                    break;
+                }
+            }
         }
         double flightH = hours;
         Instant landing = takeOff.plusSeconds(Math.round(flightH * 3600));
@@ -479,7 +756,22 @@ public class FlightPlanner {
         out.put("fpl", fplMessage(f, flightH, enduranceH));
         out.put("magneticModel", wmm.available() ? wmm.model() : null);
         out.put("notes", notes);
+        out.put("heldAt", List.copyOf(heldAt));
         return out;
+    }
+
+    /** A note for each hold asked for at a fix the flight does not pass. */
+    @SuppressWarnings("unchecked")
+    private static void noteUnusedHolds(Checked f, List<Map<String, Object>> plans, List<String> notes) {
+        java.util.Set<String> used = new java.util.HashSet<>();
+        for (Map<String, Object> plan : plans) {
+            used.addAll((List<String>) plan.get("heldAt"));
+        }
+        for (String fix : f.holds().keySet()) {
+            if (!used.contains(fix)) {
+                notes.add("Holding at " + fix + " is not counted: " + fix + " is not on the route of this flight.");
+            }
+        }
     }
 
     private static String phaseOf(List<Chunk> in) {
@@ -598,7 +890,7 @@ public class FlightPlanner {
         double maxLat = path.stream().mapToDouble(p -> Math.abs(p[0])).max().orElse(0);
         double pad = f.corridorNm() / 60.0 / Math.max(0.05, Math.cos(Math.toRadians(Math.min(85, maxLat + 1)))) + 0.01;
         Instant from = takeOff.minus(Duration.ofHours(1));
-        Instant to = landing.plus(Duration.ofMinutes(Math.round(alternateH * 60) + 60));
+        Instant to = landing.plus(Duration.ofMinutes(Math.round(alternateH * 60) + 60)).plus(Duration.ofMinutes(Math.round(SOON_HOURS * 60)));
         List<String> aerodromes = new ArrayList<>();
         for (NavData.Point p : new NavData.Point[] {f.departure(), f.destination(), f.alternate()}) {
             if (p != null && p.kind().equals("AERODROME")) {
@@ -668,21 +960,28 @@ public class FlightPlanner {
             Instant validTo = row.get("validTo") == null ? null : Instant.parse((String) row.get("validTo"));
             boolean permanent = Boolean.TRUE.equals(row.get("permanent"));
             Instant when;
+            Instant leaves = null;
             Double altitude = null;
             String reason;
             if (row.get("distanceNm") != null) {
                 double lat = (double) row.get("lat");
                 double lon = (double) row.get("lon");
-                double[] nearest = path.get(0);
+                int nearestIndex = 0;
                 double best = Double.MAX_VALUE;
-                for (double[] p : path) {
+                for (int i = 0; i < path.size(); i++) {
+                    double[] p = path.get(i);
                     double d = FlightGeo.distanceNm(lat, lon, p[0], p[1]);
                     if (d < best) {
                         best = d;
-                        nearest = p;
+                        nearestIndex = i;
                     }
                 }
+                double[] nearest = path.get(nearestIndex);
                 when = takeOff.plusSeconds(Math.round(nearest[4] * 3600));
+                // Holding there keeps the flight there until the hold ends.
+                for (int i = nearestIndex + 1; i < path.size() && Math.abs(path.get(i)[3] - nearest[3]) < 1e-6; i++) {
+                    leaves = takeOff.plusSeconds(Math.round(path.get(i)[4] * 3600));
+                }
                 altitude = nearest[2];
                 row.put("alongNm", nearest[3]);
                 row.put("altitudeFt", Math.round(nearest[2]));
@@ -701,8 +1000,13 @@ public class FlightPlanner {
                 }
             }
             long margin = 30 * 60;
-            boolean inForce = (validFrom == null || !validFrom.isAfter(when.plusSeconds(margin)))
+            Instant until = leaves == null ? when : leaves;
+            boolean inForce = (validFrom == null || !validFrom.isAfter(until.plusSeconds(margin)))
                     && (permanent || validTo == null || !validTo.isBefore(when.minusSeconds(margin)));
+            Double startsIn = com.dpl.navnotam.route.RouteService.startsAfterPass(inForce, validFrom, until);
+            if (startsIn != null) {
+                row.put("startsInHours", startsIn);
+            }
             Boolean atLevel = null;
             if (altitude != null) {
                 AltitudeLimit lower = AltitudeLimit.parse((String) row.get("lowerLimit"));

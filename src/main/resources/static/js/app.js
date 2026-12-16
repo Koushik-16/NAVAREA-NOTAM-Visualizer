@@ -1173,7 +1173,7 @@
                     : isVectorMap(info)
                         ? 'vector, zoom ' + info.minZoom + ' to ' + info.maxZoom + ' (sharp to ' + (viewZoomFor(info, info.maxZoom) + VECTOR_OVERZOOM) + ')'
                         : 'zoom ' + info.minZoom + ' to ' + info.maxZoom + ', ' + info.tileSize + ' px ' + info.format)
-                + ', ' + formatBytes(info.sizeBytes) + '. Covers ' + coverageText(info) + '.', info);
+                + ', ' + formatBytes(info.sizeBytes) + '. Covers ' + coverageText(info) + '.' + (info.note ? ' ' + info.note : ''), info);
         });
         row(null, 'No base map', 'Plain background, with every warning shown.', null);
     }
@@ -1210,6 +1210,7 @@
             toast(catalog.maps.length + ' map(s) available' + (catalog.problems.length ? ', ' + catalog.problems.length + ' could not be used' : ''),
                 catalog.problems.length ? 'error' : 'success');
             if (catalog.problems.length) { $('mapProblems').closest('details').open = true; }
+            document.dispatchEvent(new CustomEvent('navapp:maps-refreshed'));
         }).catch(reportUnlessAborted);
     }
 
@@ -1260,6 +1261,12 @@
                 return;
             }
             applyMapCatalog(body);
+            if (body.addedOverlay) {
+                // Shapes go over the base map: the overlays list shows them, switched on.
+                document.dispatchEvent(new CustomEvent('navapp:overlay-added', { detail: body.addedOverlay }));
+                toast('Shapes added: ' + body.addedOverlay.name + ' (' + body.addedOverlay.features + ' ' + body.addedOverlay.shapes + ')', 'success');
+                return;
+            }
             loadMap(body.added.id, true);
             toast('Map loaded: ' + mapLabel(body.added), 'success');
         };

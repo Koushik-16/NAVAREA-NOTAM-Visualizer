@@ -10,6 +10,7 @@ import com.dpl.navnotam.search.WarningQueryService;
 import com.dpl.navnotam.tiles.MapInfo;
 import com.dpl.navnotam.tiles.MbtilesFile.InvalidMapException;
 import com.dpl.navnotam.tiles.MbtilesService;
+import com.dpl.navnotam.tiles.OverlayService;
 import com.dpl.navnotam.tiles.TileImages;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -41,13 +42,16 @@ public class MapController {
     private static final int MAX_IMAGE_SIZE = 4096;
 
     private final MbtilesService tiles;
+    private final OverlayService overlays;
     private final GeoServerService geoServer;
     private final WarningQueryService queries;
     private final CountryResolver countries;
     private final OriginalFileStore originals;
     private final AppProperties properties;
 
-    public MapController(MbtilesService tiles, GeoServerService geoServer, WarningQueryService queries, CountryResolver countries, OriginalFileStore originals, AppProperties properties) {
+    public MapController(MbtilesService tiles, GeoServerService geoServer, WarningQueryService queries, CountryResolver countries, OriginalFileStore originals, AppProperties properties,
+                         OverlayService overlays) {
+        this.overlays = overlays;
         this.tiles = tiles;
         this.geoServer = geoServer;
         this.queries = queries;
@@ -107,7 +111,26 @@ public class MapController {
     @PostMapping("/api/maps/refresh")
     public Map<String, Object> refreshMaps(Authentication viewer) {
         tiles.refresh();
+        overlays.refresh();
         return mapCatalog(viewer);
+    }
+
+    /** Shapes to draw over the base map: shapefiles and GeoJSON files in the maps folder. */
+    @GetMapping("/api/overlays")
+    public Map<String, Object> overlays(Authentication viewer) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("overlays", overlays.list());
+        body.put("problems", isAdmin(viewer) ? overlays.problems() : List.of());
+        return body;
+    }
+
+    /** One overlay's shapes and attributes as GeoJSON. The id changes when the file does, so it may be kept a day. */
+    @GetMapping("/api/overlays/{id:[a-z0-9-]+}")
+    public ResponseEntity<byte[]> overlay(@PathVariable String id) {
+        return overlays.geoJson(id)
+                .map(bytes -> ResponseEntity.ok().contentType(MediaType.parseMediaType("application/geo+json"))
+                        .cacheControl(CacheControl.maxAge(Duration.ofDays(1)).cachePrivate()).body(bytes))
+                .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
     /** Adds a map from a raw file body, read as a stream so its size is limited only by the configured cap. Administrators only. */
@@ -115,6 +138,12 @@ public class MapController {
     @PostMapping(value = "/api/maps", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
     public ResponseEntity<Map<String, Object>> uploadMap(@RequestParam String name, HttpServletRequest request, Authentication viewer) throws IOException {
         try {
+            if (OverlayService.isOverlayName(name)) {
+                OverlayService.Overlay added = overlays.store(name, request.getInputStream(), request.getContentLengthLong());
+                Map<String, Object> body = mapCatalog(viewer);
+                body.put("addedOverlay", added);
+                return ResponseEntity.ok(body);
+            }
             MapInfo added = tiles.store(name, request.getInputStream(), request.getContentLengthLong());
             Map<String, Object> body = mapCatalog(viewer);
             body.put("added", added);

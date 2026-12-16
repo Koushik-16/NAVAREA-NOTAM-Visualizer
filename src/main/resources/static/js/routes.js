@@ -16,6 +16,7 @@
     var ARC_STEP_DEG = 5;
     var MAX_SHARE_OF_LEG = 0.45;
     var MAX_WAYPOINTS = 500;
+    var MAX_WAIT_HOURS = 720;
     var PLAN_DELAY_MS = 700;
     var ROUTE_COLOR = '#ff4fd8';
     var SHIP_COLOR = '#ffe14d';
@@ -26,6 +27,8 @@
 
     var route = blankRoute();
     var built = null;
+    /** Counts each new build of the path, so the 3D globe redraws the voyage only when it changed. */
+    var builtVersion = 0;
     var plan = null;
     var dirty = false;
     var addMode = false;
@@ -246,7 +249,13 @@
             }
         }
 
+        var waitAt = {};
+        for (var wi = 0; wi < n - 1; wi++) {
+            var wait = waitOf(waypoints[wi]);
+            if (wait > 0) { waitAt[passIndex[wi]] = (waitAt[passIndex[wi]] || 0) + wait; }
+        }
         var path = [];
+        var pathIndexOf = [];
         var nm = 0, hours = 0;
         for (var q = 0; q < points.length; q++) {
             if (q > 0) {
@@ -255,6 +264,11 @@
                 hours += step / speedOf(waypoints[legOf[q]], defaultSpeed);
             }
             path.push({ lat: points[q][0], lon: points[q][1], nm: nm, hours: hours, leg: legOf[q] });
+            pathIndexOf[q] = path.length - 1;
+            if (waitAt[q]) {
+                hours += waitAt[q];
+                path.push({ lat: points[q][0], lon: points[q][1], nm: nm, hours: hours, leg: legOf[q], waiting: true });
+            }
         }
         var legs = [];
         for (var l = 0; l < n - 1; l++) {
@@ -265,11 +279,20 @@
         }
         return {
             path: path,
-            passes: passIndex.map(function (index) { return { nm: path[index].nm, hours: path[index].hours, index: index }; }),
+            passes: passIndex.map(function (index, i) {
+                var at = path[pathIndexOf[index]];
+                return { nm: at.nm, hours: at.hours, departHours: at.hours + (i < n - 1 ? waitOf(waypoints[i]) : 0), index: pathIndexOf[index] };
+            }),
             legs: legs,
             lengthNm: nm,
             durationHours: hours
         };
+    }
+
+    /** Hours spent at a waypoint before sailing on: a port call, an anchorage. */
+    function waitOf(w) {
+        var wait = Number(w.waitHours);
+        return wait > 0 && wait <= MAX_WAIT_HOURS ? wait : 0;
     }
 
     function speedOf(w, fallback) {
@@ -377,6 +400,8 @@
         handleLayer = new ol.layer.Vector({ source: handleSource, style: handleStyle, zIndex: 11, visible: false });
         wpLayer = new ol.layer.Vector({ source: wpSource, style: waypointStyle, zIndex: 12, visible: false, updateWhileInteracting: true });
         shipLayer = new ol.layer.Vector({ source: shipSource, style: shipStyle, zIndex: 13, visible: false, updateWhileAnimating: true, updateWhileInteracting: true });
+        // Drawn on the 3D globe too (the ship itself has its own there).
+        [detourLayer, corridorLayer, warnLayer, pathLayer, wpLayer].forEach(function (l) { l.set('globe', true); });
         [corridorLayer, warnLayer, pathLayer, detourLayer, handleLayer, wpLayer, shipLayer].forEach(function (layer) { map.addLayer(layer); });
 
         modify = new ol.interaction.Modify({ source: wpSource, pixelTolerance: 10, style: function () { return null; } });
@@ -420,6 +445,7 @@
         requestAnimationFrame(function () {
             redrawQueued = false;
             built = buildPath(route.waypoints, routeSpeed());
+            builtVersion++;
             drawPath();
             renderSummary();
         });
@@ -516,6 +542,7 @@
 
     function render() {
         built = buildPath(route.waypoints, routeSpeed());
+        builtVersion++;
         drawWaypoints();
         drawPath();
         renderTable();
@@ -641,9 +668,18 @@
                 changed();
             });
             row.appendChild(app.el('td', {}, [index === 0 || last ? null : turn]));
+            var wait = app.el('input', { 'class': 'input num', type: 'number', min: '0', max: String(MAX_WAIT_HOURS), step: '0.5', value: w.waitHours || '', placeholder: '0',
+                'aria-label': 'Hours at waypoint ' + (index + 1), title: 'Hours spent here before sailing on: a port call, an anchorage, waiting for a pilot or a berth.' });
+            wait.disabled = !canEdit || last;
+            wait.addEventListener('change', function () {
+                var value = Number(wait.value);
+                w.waitHours = value >= 0 && value <= MAX_WAIT_HOURS ? value : 0;
+                changed();
+            });
+            row.appendChild(app.el('td', {}, [last ? null : wait]));
             row.appendChild(app.el('td', { 'class': 'info' }, [
                 app.el('div', { text: leg ? course(leg.course) + '  ' + nm(leg.nm) : '' }),
-                app.el('div', { 'class': 'muted', text: pass ? timeAt(pass.hours) : '' })
+                app.el('div', { 'class': 'muted', text: passText(pass) })
             ]));
             var remove = app.el('button', { type: 'button', 'class': 'icon-btn small', title: 'Remove waypoint ' + (index + 1), 'aria-label': 'Remove waypoint ' + (index + 1),
                 onclick: function () { removeWaypoint(index); } }, [app.icon('close')]);
@@ -652,6 +688,12 @@
             body.appendChild(row);
         });
         $('rtEmpty').hidden = route.waypoints.length > 0;
+    }
+
+    /** When the ship is at a waypoint: arrival, and departure after a wait. */
+    function passText(pass) {
+        if (!pass) { return ''; }
+        return pass.departHours > pass.hours + 1e-9 ? 'arr ' + timeAt(pass.hours) + ' · dep ' + timeAt(pass.departHours) : timeAt(pass.hours);
     }
 
     function renderSummary() {
@@ -676,9 +718,9 @@
             var cells = row.children;
             var leg = built.legs[index];
             var pass = built.passes[index];
-            if (cells.length > 5 && cells[5].children.length === 2) {
-                cells[5].children[0].textContent = leg ? course(leg.course) + '  ' + nm(leg.nm) : '';
-                cells[5].children[1].textContent = pass ? timeAt(pass.hours) : '';
+            if (cells.length > 6 && cells[6].children.length === 2) {
+                cells[6].children[0].textContent = leg ? course(leg.course) + '  ' + nm(leg.nm) : '';
+                cells[6].children[1].textContent = passText(pass);
             }
         });
     }
@@ -716,7 +758,7 @@
 
     function appendWaypoint(lat, lon) {
         if (route.waypoints.length >= MAX_WAYPOINTS) { app.toast('A route can have at most ' + MAX_WAYPOINTS + ' waypoints.', 'error'); return; }
-        route.waypoints.push({ name: '', lat: clampLat(lat), lon: normalized(lon), legType: 'GC', speedKn: null, turnRadiusNm: 0 });
+        route.waypoints.push({ name: '', lat: clampLat(lat), lon: normalized(lon), legType: 'GC', speedKn: null, turnRadiusNm: 0, waitHours: 0 });
         selected = route.waypoints.length - 1;
         changed();
     }
@@ -724,7 +766,7 @@
     function insertWaypoint(at, lat, lon) {
         if (route.waypoints.length >= MAX_WAYPOINTS) { app.toast('A route can have at most ' + MAX_WAYPOINTS + ' waypoints.', 'error'); return; }
         var previous = route.waypoints[at - 1] || {};
-        route.waypoints.splice(at, 0, { name: '', lat: clampLat(lat), lon: normalized(lon), legType: legTypeOf(previous), speedKn: previous.speedKn || null, turnRadiusNm: 0 });
+        route.waypoints.splice(at, 0, { name: '', lat: clampLat(lat), lon: normalized(lon), legType: legTypeOf(previous), speedKn: previous.speedKn || null, turnRadiusNm: 0, waitHours: 0 });
         selected = at;
         changed();
     }
@@ -795,7 +837,7 @@
             designSpeedKn: Number($('rtDesignSpeed').value) > 0 ? Number($('rtDesignSpeed').value) : null,
             version: route.version,
             waypoints: route.waypoints.map(function (w) {
-                return { name: w.name || null, lat: w.lat, lon: w.lon, legType: legTypeOf(w), speedKn: Number(w.speedKn) > 0 ? Number(w.speedKn) : null, turnRadiusNm: Number(w.turnRadiusNm) || 0 };
+                return { name: w.name || null, lat: w.lat, lon: w.lon, legType: legTypeOf(w), speedKn: Number(w.speedKn) > 0 ? Number(w.speedKn) : null, turnRadiusNm: Number(w.turnRadiusNm) || 0, waitHours: waitOf(w) };
             })
         };
     }
@@ -909,7 +951,7 @@
     function acceptDetour() {
         if (!detour) { return; }
         route.waypoints = detour.waypoints.map(function (w) {
-            return { name: w.name || '', lat: w.lat, lon: w.lon, legType: w.legType, speedKn: w.speedKn > 0 ? w.speedKn : null, turnRadiusNm: w.turnRadiusNm || 0 };
+            return { name: w.name || '', lat: w.lat, lon: w.lon, legType: w.legType, speedKn: w.speedKn > 0 ? w.speedKn : null, turnRadiusNm: w.turnRadiusNm || 0, waitHours: waitOf(w) };
         });
         clearDetour();
         changed();
@@ -975,6 +1017,38 @@
         });
     }
 
+    /**
+     * Warnings not in force when the ship passes but starting within the chosen hours after it leaves the spot: a
+     * delay, or a longer wait in port, would put the ship in them.
+     */
+    function renderStartingSoon(warnings) {
+        var box = $('rtSoon');
+        var hours = Number($('rtSoonHours').value) || 3;
+        var soon = warnings.filter(function (w) { return w.startsInHours !== undefined && w.startsInHours <= hours; })
+            .sort(function (a, b) { return a.startsInHours - b.startsInHours; });
+        box.textContent = '';
+        $('rtSoonCount').textContent = soon.length ? String(soon.length) : '';
+        if (!soon.length) {
+            box.appendChild(app.el('div', { 'class': 'empty', text: 'No warning near the route starts within ' + hours + ' h after the ship passes.' }));
+            return;
+        }
+        soon.forEach(function (w) {
+            box.appendChild(app.el('button', { type: 'button', 'class': 'card sev-' + w.severity + ' soon-card', onclick: function () { app.selectWarning(w.id); } }, [
+                app.el('div', { 'class': 'card-top' }, [
+                    app.el('span', { 'class': 'card-id', text: w.identifier }),
+                    app.el('span', { 'class': 'badge UPCOMING', text: 'starts ' + soonText(w.startsInHours) + ' after' })
+                ]),
+                app.el('div', { 'class': 'card-meta', text: (w.place || '') + ' · ' + nm(w.distanceNm) + ' off the route, ' + nm(w.alongNm) + ' along' }),
+                app.el('div', { 'class': 'card-time', text: 'Ship there ' + app.formatUtc(w.eta) + (w.etd ? ' to ' + app.formatUtc(w.etd) : '') + ' · in force from ' + app.formatUtc(w.validFrom) })
+            ]));
+        });
+    }
+
+    function soonText(hours) {
+        var minutes = Math.round(hours * 60);
+        return minutes < 60 ? minutes + ' min' : Math.floor(minutes / 60) + ' h ' + String(minutes % 60).padStart(2, '0') + ' min';
+    }
+
     function renderWarnings() {
         var box = $('rtWarnings');
         box.textContent = '';
@@ -990,6 +1064,7 @@
         box.appendChild(app.el('p', { 'class': 'muted small', text: (plan.departureGiven ? 'Voyage ' + app.formatUtc(plan.departure) + ' to ' + app.formatUtc(plan.arrival) : 'No departure time, so departure is taken as now.')
             + ' Corridor ' + plan.corridorNm + ' NM either side. ' + atPass + ' in force when the ship passes' + (plan.warnings.length > atPass ? ', ' + (plan.warnings.length - atPass) + ' more during the voyage.' : '.') }));
         if (plan.truncated) { box.appendChild(app.el('p', { 'class': 'muted small', text: 'Only the first ' + plan.warnings.length + ' warnings are listed. Narrow the corridor.' })); }
+        renderStartingSoon(plan.warnings);
         if (!list.length) {
             box.appendChild(app.el('div', { 'class': 'empty', text: plan.warnings.length ? 'None in force when the ship passes.' : 'No warning within the corridor.' }));
             return;
@@ -1045,6 +1120,7 @@
         if (!ready) {
             shipSource.clear(true);
             $('rtShip').textContent = '';
+            if (window.NavGlobe) { window.NavGlobe.clearJourney('routes'); }
             return;
         }
         playback.hours = Math.min(playback.hours, built.durationHours);
@@ -1071,6 +1147,18 @@
         }
         updateNearShip(at);
         renderShipReadout(at);
+        shipToGlobe(at);
+    }
+
+    /** The voyage on the 3D globe too, when it is open: the route, the wake so far, and the ship. */
+    function shipToGlobe(at) {
+        var globe = window.NavGlobe;
+        if (!globe || !globe.isOn() || app.currentPage() !== 'routes') { return; }
+        var name = $('rtName').value.trim() || 'Ship';
+        globe.setJourney({ owner: 'routes', kind: 'ship', name: name, color: '#ffe14d', key: 'route-' + builtVersion,
+            points: built.path.map(function (p) { return [p.lat, p.lon, 0]; }) });
+        globe.moveJourney({ lat: at.lat, lon: at.lon, altFt: 0, heading: at.course, index: at.index,
+            label: name + '  ' + timeAt(playback.hours), follow: $('rtFollow').checked && playback.playing });
     }
 
     /** Warnings in force now and within the corridor of where the ship is now: they are lit up on the chart. */
@@ -1209,7 +1297,7 @@
             departure: saved.departure || '', speedKn: saved.speedKn || 12, corridorNm: saved.corridorNm === undefined ? 5 : saved.corridorNm,
             fuelTonnesPerDay: saved.fuelTonnesPerDay || null, designSpeedKn: saved.designSpeedKn || null,
             waypoints: (saved.waypoints || []).map(function (w) {
-                return { name: w.name || '', lat: w.lat, lon: w.lon, legType: legTypeOf(w), speedKn: w.speedKn || null, turnRadiusNm: w.turnRadiusNm || 0 };
+                return { name: w.name || '', lat: w.lat, lon: w.lon, legType: legTypeOf(w), speedKn: w.speedKn || null, turnRadiusNm: w.turnRadiusNm || 0, waitHours: waitOf(w) };
             })
         };
         $('rtName').value = route.name;
@@ -1388,6 +1476,7 @@
         var leg = column(['leg', 'legtype', 'leg type', 'geometry']);
         var speed = column(['speed', 'speedkn', 'speed (kn)', 'kn']);
         var radius = column(['radius', 'turn', 'turnradius', 'turn radius', 'turn radius (nm)']);
+        var waitColumn = column(['wait_h', 'wait', 'wait (h)', 'stay', 'stay_h']);
         if (!hasHeader) { lat = 0; lon = 1; }
         var waypoints = lines.slice(hasHeader ? 1 : 0).map(function (line) {
             var cells = splitCsv(line);
@@ -1403,7 +1492,8 @@
                 lat: latValue, lon: lonValue,
                 legType: leg >= 0 && /^(rl|rhumb|loxodrome)/i.test(cells[leg] || '') ? 'RL' : 'GC',
                 speedKn: speed >= 0 && Number(cells[speed]) > 0 && Number(cells[speed]) <= 60 ? Number(cells[speed]) : null,
-                turnRadiusNm: radius >= 0 ? Math.min(50, Math.max(0, Number(cells[radius]) || 0)) : 0
+                turnRadiusNm: radius >= 0 ? Math.min(50, Math.max(0, Number(cells[radius]) || 0)) : 0,
+                waitHours: waitColumn >= 0 ? Math.min(MAX_WAIT_HOURS, Math.max(0, Number(cells[waitColumn]) || 0)) : 0
             };
         });
         return { name: fallbackName, waypoints: waypoints };
@@ -1439,7 +1529,9 @@
             lines.push('  <schedules>', '    <schedule id="1" name="Planned">', '      <calculated>');
             built.passes.forEach(function (pass, i) {
                 var time = new Date(start + pass.hours * 3600000).toISOString();
-                lines.push('        <scheduleElement waypointId="' + (i + 1) + '"' + (i === 0 ? ' etd="' + time + '"' : ' eta="' + time + '"')
+                var leave = new Date(start + pass.departHours * 3600000).toISOString();
+                var times = i === 0 ? ' etd="' + leave + '"' : ' eta="' + time + '"' + (pass.departHours > pass.hours + 1e-9 ? ' etd="' + leave + '"' : '');
+                lines.push('        <scheduleElement waypointId="' + (i + 1) + '"' + times
                     + (i < built.legs.length ? ' speed="' + fixed(built.legs[i].speed, 1) + '"' : '') + '/>');
             });
             lines.push('      </calculated>', '    </schedule>', '  </schedules>');
@@ -1470,13 +1562,14 @@
     function toCsv() {
         var body = payload();
         var start = departureTime();
-        var rows = [['name', 'lat', 'lon', 'leg', 'speed', 'radius', 'course', 'distance_nm', 'eta_utc']];
+        var rows = [['name', 'lat', 'lon', 'leg', 'speed', 'radius', 'wait_h', 'course', 'distance_nm', 'eta_utc', 'etd_utc']];
         body.waypoints.forEach(function (w, i) {
             var leg = built && built.legs[i];
             var pass = built && built.passes[i];
             rows.push([w.name || 'WP' + (i + 1), fixed(w.lat, 7), fixed(w.lon, 7), i < body.waypoints.length - 1 ? w.legType : '',
-                w.speedKn || '', w.turnRadiusNm || 0, leg ? fixed(leg.course, 1) : '', leg ? fixed(leg.nm, 2) : '',
-                pass && start !== null ? new Date(start + pass.hours * 3600000).toISOString() : '']);
+                w.speedKn || '', w.turnRadiusNm || 0, w.waitHours || 0, leg ? fixed(leg.course, 1) : '', leg ? fixed(leg.nm, 2) : '',
+                pass && start !== null ? new Date(start + pass.hours * 3600000).toISOString() : '',
+                pass && start !== null && pass.departHours > pass.hours + 1e-9 ? new Date(start + pass.departHours * 3600000).toISOString() : '']);
         });
         return rows.map(function (row) { return row.map(csvCell).join(','); }).join('\r\n');
     }
@@ -1543,6 +1636,11 @@
         });
         $('rtShared').addEventListener('change', function () { dirty = true; renderState(); });
         $('rtOnlyAtPass').addEventListener('change', function () { drawWarnings(); renderWarnings(); });
+        $('rtSoonHours').addEventListener('change', function () {
+            app.storedSet('navnotam.soonHours', $('rtSoonHours').value);
+            if (plan) { renderStartingSoon(plan.warnings); }
+        });
+        if (/^[1-5]$/.test(app.storedGet('navnotam.soonHours') || '')) { $('rtSoonHours').value = app.storedGet('navnotam.soonHours'); }
         $('rtPlay').addEventListener('click', togglePlayback);
         $('rtRate').addEventListener('change', function () { playback.rate = Number($('rtRate').value) || 600; });
         $('rtTime').addEventListener('input', function () {
@@ -1583,6 +1681,8 @@
             loadList(app.hashParam('route'));
         }
         if (active && built) { setAddMode(false); }
+        if (!active && window.NavGlobe) { window.NavGlobe.clearJourney('routes'); }
+        if (active && built) { drawShip(); }
     }
 
     function start() {
@@ -1591,13 +1691,14 @@
         createLayers();
         wire();
         app.onPageShown(onPageShown);
+        document.addEventListener('navglobe:open', function () { if (app.currentPage() === 'routes' && built) { drawShip(); } });
         // What js/sealanes.js uses: put waypoints in, hear about each plan, and the route as it stands.
         window.NavRoutes = {
             setWaypoints: function (waypoints, name) {
                 if (!editable()) { newRoute(false); if (!editable()) { return false; } }
                 if (route.waypoints.length && !window.confirm('Replace the ' + route.waypoints.length + ' waypoints of this route?')) { return false; }
                 route.waypoints = waypoints.slice(0, MAX_WAYPOINTS).map(function (w) {
-                    return { name: w.name || '', lat: clampLat(w.lat), lon: normalized(w.lon), legType: w.legType === 'RL' ? 'RL' : 'GC', speedKn: w.speedKn || null, turnRadiusNm: w.turnRadiusNm || 0 };
+                    return { name: w.name || '', lat: clampLat(w.lat), lon: normalized(w.lon), legType: w.legType === 'RL' ? 'RL' : 'GC', speedKn: w.speedKn || null, turnRadiusNm: w.turnRadiusNm || 0, waitHours: waitOf(w) };
                 });
                 if (name && !$('rtName').value.trim()) { $('rtName').value = name.slice(0, 120); }
                 selected = -1;

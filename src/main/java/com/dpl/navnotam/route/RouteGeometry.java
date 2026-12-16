@@ -18,16 +18,26 @@ import java.util.StringJoiner;
  */
 public final class RouteGeometry {
 
-    /** A route point: legType and speedKn are for the leg from this waypoint to the next. */
-    public record Waypoint(String name, double lat, double lon, String legType, Double speedKn, double turnRadiusNm) {
+    /**
+     * A route point: legType and speedKn are for the leg from this waypoint to the next. waitHours is the time spent
+     * there before sailing on (a port call, an anchorage); at the last waypoint it is not counted.
+     */
+    public record Waypoint(String name, double lat, double lon, String legType, Double speedKn, double turnRadiusNm, double waitHours) {
+
+        public Waypoint(String name, double lat, double lon, String legType, Double speedKn, double turnRadiusNm) {
+            this(name, lat, lon, legType, speedKn, turnRadiusNm, 0);
+        }
     }
 
     /** A point of the sailed path, with the distance and time from the start to it, and the leg it is on. */
     public record PathPoint(double lat, double lon, double nm, double hours, int leg) {
     }
 
-    /** distanceNm and etaHours are where the ship passes the waypoint: at the middle of its turn, if it has one. */
-    public record WaypointPass(int index, double distanceNm, double etaHours, int pathIndex) {
+    /**
+     * distanceNm and etaHours are where the ship passes the waypoint: at the middle of its turn, if it has one.
+     * etdHours is when it sails on, later than etaHours by the waiting time there.
+     */
+    public record WaypointPass(int index, double distanceNm, double etaHours, double etdHours, int pathIndex) {
     }
 
     public record Leg(int from, String type, double courseDeg, double distanceNm, double speedKn, double hours) {
@@ -186,7 +196,15 @@ public final class RouteGeometry {
             }
         }
 
-        List<PathPoint> path = new ArrayList<>(points.size());
+        // A wait at a waypoint is a second path point at the same place, later by the waiting time.
+        java.util.Map<Integer, Double> waitAt = new java.util.HashMap<>();
+        for (int i = 0; i < n - 1; i++) {
+            if (waypoints.get(i).waitHours() > 0) {
+                waitAt.merge(waypointPathIndex.get(i), waypoints.get(i).waitHours(), Double::sum);
+            }
+        }
+        List<PathPoint> path = new ArrayList<>(points.size() + waitAt.size());
+        int[] pathIndexOf = new int[points.size()];
         double nm = 0;
         double hours = 0;
         for (int k = 0; k < points.size(); k++) {
@@ -196,12 +214,20 @@ public final class RouteGeometry {
                 hours += step / speedOf(waypoints.get(legOf.get(k)), defaultSpeedKn);
             }
             path.add(new PathPoint(points.get(k)[0], points.get(k)[1], nm, hours, legOf.get(k)));
+            pathIndexOf[k] = path.size() - 1;
+            Double wait = waitAt.get(k);
+            if (wait != null) {
+                hours += wait;
+                path.add(new PathPoint(points.get(k)[0], points.get(k)[1], nm, hours, legOf.get(k)));
+            }
         }
 
         List<WaypointPass> passes = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
-            PathPoint p = path.get(waypointPathIndex.get(i));
-            passes.add(new WaypointPass(i, p.nm(), p.hours(), waypointPathIndex.get(i)));
+            int index = pathIndexOf[waypointPathIndex.get(i)];
+            PathPoint p = path.get(index);
+            double wait = i < n - 1 ? waypoints.get(i).waitHours() : 0;
+            passes.add(new WaypointPass(i, p.nm(), p.hours(), p.hours() + wait, index));
         }
         List<Leg> legs = new ArrayList<>(n - 1);
         for (int i = 0; i < n - 1; i++) {

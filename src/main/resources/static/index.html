@@ -294,9 +294,11 @@
                                 <input class="input" id="laTo" type="text" list="laPorts" autocomplete="off" placeholder="Rotterdam, NLRTM or a position">
                             </label>
                         </div>
-                        <label class="field" title="Places to pass on the way, in order, separated by ;">By way of (optional)
-                            <input class="input" id="laVia" type="text" list="laPorts" autocomplete="off" placeholder="SGSIN; 05-50N 080-00E">
-                        </label>
+                        <div class="field"><span>Port calls on the way, in order, with the hours in each port</span>
+                            <div id="laCalls" class="la-calls"></div>
+                            <div class="row"><button class="btn small-btn" id="laAddCall" type="button">Add a port call</button>
+                                <span class="muted">or click a port on the chart (Layers &gt; Ports)</span></div>
+                        </div>
                         <datalist id="laPorts"></datalist>
                         <div class="field"><span>Keep out of</span><div class="la-passages" id="laPassages"></div></div>
                         <div class="row wrap">
@@ -332,7 +334,7 @@
                     <p class="muted" id="rtHint">Click the chart to add waypoints, or type positions in any format. Drag a waypoint to move it, click a <b>+</b> on a leg to add one there, and select one and press Delete to remove it. GC legs follow the great circle (the shortest way); RL legs keep a constant course. A turn radius rounds the turn at a waypoint.</p>
                     <div class="rt-table-wrap">
                         <table class="rt-table">
-                            <thead><tr><th>#</th><th>Waypoint, position</th><th title="Leg to the next waypoint: GC great circle, RL rhumb line">Leg</th><th title="Speed on the leg, knots. Empty: the route speed">kn</th><th title="Turn radius at the waypoint, NM">Turn</th><th>Course, distance, ETA</th><th></th></tr></thead>
+                            <thead><tr><th>#</th><th>Waypoint, position</th><th title="Leg to the next waypoint: GC great circle, RL rhumb line">Leg</th><th title="Speed on the leg, knots. Empty: the route speed">kn</th><th title="Turn radius at the waypoint, NM">Turn</th><th title="Hours spent at the waypoint before sailing on: a port call, an anchorage">Wait h</th><th>Course, distance, ETA</th><th></th></tr></thead>
                             <tbody id="rtRows"></tbody>
                         </table>
                         <div class="empty" id="rtEmpty">No waypoints yet.</div>
@@ -402,6 +404,15 @@
                         <div id="laVoyages"></div>
                     </details>
 
+                    <details class="fold" id="rtSoonFold" open>
+                        <summary><h3>Starting soon after the ship passes</h3><span class="fold-count" id="rtSoonCount"></span></summary>
+                        <label class="toggle-row soon-hours">Warnings not yet in force when the ship is there, but starting within
+                            <select class="input" id="rtSoonHours" aria-label="Hours after passing">
+                                <option value="1">1 hour</option><option value="2">2 hours</option><option value="3" selected>3 hours</option><option value="4">4 hours</option><option value="5">5 hours</option>
+                            </select> after: a delay would put the ship in them.</label>
+                        <div id="rtSoon"></div>
+                    </details>
+
                     <details class="fold" open>
                         <summary><h3>Warnings along the route</h3><span class="fold-count" id="rtWarnCount"></span></summary>
                         <label class="toggle-row"><input type="checkbox" id="rtOnlyAtPass" checked> Only those in force when the ship passes</label>
@@ -429,8 +440,16 @@
                         <label class="field">Alternate <input class="input" id="flAlt" type="text" list="flPlaces" maxlength="40" autocomplete="off" placeholder="VIJP"></label>
                     </div>
                     <datalist id="flPlaces"></datalist>
-                    <label class="field" title="As item 15 of the ICAO flight plan: waypoints, navaids, positions (2830N07712E), DCT, and airways between two points. Empty: direct.">Route
+                    <div class="field"><span>Stops on the way, in order: aerodrome, route to it, minutes on the ground</span>
+                        <div id="flStops" class="fl-stops"></div>
+                        <div class="row"><button class="btn small-btn" id="flAddStop" type="button">Add a stop</button>
+                            <span class="muted">or click an aerodrome on the chart (Layers &gt; Aerodromes)</span></div>
+                    </div>
+                    <label class="field" title="As item 15 of the ICAO flight plan: waypoints, navaids, positions (2830N07712E), DCT, and airways between two points. Empty: direct."><span id="flRouteLabel">Route</span>
                         <textarea class="input mono" id="flRoute" rows="2" maxlength="2000" placeholder="DCT  (or e.g. GUDUM W15 AKTIV DCT 2830N07712E)"></textarea>
+                    </label>
+                    <label class="field" title="Holding at fixes on the route, with the minutes at each: the time and the holding fuel are added there.">Holding (fix and minutes)
+                        <input class="input mono" id="flHolds" type="text" maxlength="400" autocomplete="off" placeholder="PAXIM 15, AKTIV 10">
                     </label>
                     <div class="grid3">
                         <label class="field">Off-block time (UTC)
@@ -472,9 +491,30 @@
                     </div>
                     <div class="rt-summary" id="flSummary"></div>
                     <div id="flNotes"></div>
+                    <details class="fold rt-voyage" id="flPlayFold" open>
+                        <summary><h3>Fly it</h3></summary>
+                        <div class="row">
+                            <button class="icon-btn" id="flPlay" type="button" aria-label="Play the flight" title="Play or pause the flight" disabled><svg class="icon"><use href="#i-play"/></svg></button>
+                            <input id="flTimeSlider" type="range" min="0" max="1000" value="0" aria-label="Time along the flight" disabled>
+                            <select class="input" id="flRate" aria-label="Playback speed" title="Flight time per second">
+                                <option value="60">1 min/s</option>
+                                <option value="300" selected>5 min/s</option>
+                                <option value="1800">30 min/s</option>
+                            </select>
+                        </div>
+                        <label class="toggle-row"><input type="checkbox" id="flFollow" checked> Keep the aircraft in view (on the chart and the 3D globe)</label>
+                        <dl class="kv" id="flAircraftAt"></dl>
+                    </details>
                     <details class="fold" open><summary><h3>Fuel</h3></summary><div id="flFuel"></div></details>
                     <details class="fold" open><summary><h3>Navigation log</h3></summary>
                         <div class="rt-table-wrap fl-log-wrap"><table class="rt-table fl-log" id="flLog"></table></div>
+                    </details>
+                    <details class="fold" id="flSoonFold" open><summary><h3>Starting soon after the flight passes</h3><span class="fold-count" id="flSoonCount"></span></summary>
+                        <label class="toggle-row soon-hours">NOTAMs and warnings not yet in force when the flight is there, but starting within
+                            <select class="input" id="flSoonHours" aria-label="Hours after passing">
+                                <option value="1">1 hour</option><option value="2">2 hours</option><option value="3" selected>3 hours</option><option value="4">4 hours</option><option value="5">5 hours</option>
+                            </select> after: a delay would put the flight in them.</label>
+                        <div id="flSoon"></div>
                     </details>
                     <details class="fold" open><summary><h3>NOTAMs and warnings</h3><span class="fold-count" id="flNotamCount"></span></summary>
                         <label class="toggle-row"><input type="checkbox" id="flOnlyAffecting" checked> Only those that affect the flight (in force when passed, at its level)</label>
@@ -575,7 +615,7 @@
                 <div class="row spread">
                     <h3>Base map</h3>
                     <label class="btn small-btn" for="mapFile" data-admin hidden>Load a new map…</label>
-                    <input id="mapFile" type="file" accept=".mbtiles,.pmtiles" class="visually-hidden" tabindex="-1">
+                    <input id="mapFile" type="file" accept=".mbtiles,.pmtiles,.tif,.tiff,.zip,.geojson" class="visually-hidden" tabindex="-1">
                 </div>
                 <p class="muted">One map shows at a time. Only warnings inside its area are drawn.</p>
                 <div class="map-list" id="mapList"></div>
@@ -589,13 +629,18 @@
                 </div>
                 <details class="map-folder" data-admin hidden>
                     <summary>Very large file, a tile folder or a picture?</summary>
-                    <p class="muted">Copy it into this folder on the server, then refresh: an .mbtiles or .pmtiles file, a folder of
-                        z/x/y tiles (PNG, JPEG, WebP or PBF, as QGIS "Generate XYZ tiles (Directory)" writes), or a PNG/JPEG picture
-                        with its world file (.pgw, .jgw or .wld).</p>
+                    <p class="muted">Copy it into this folder on the server, then refresh: an .mbtiles or .pmtiles file, a GeoTIFF
+                        (.tif), a folder of z/x/y or z/y/x tiles (PNG, JPEG, WebP or PBF; which way round is found from the pictures),
+                        or a PNG/JPEG picture with its world file (.pgw, .jgw or .wld). Shapes to draw over the map: a shapefile
+                        (.shp with its .dbf and .prj, or all in one .zip) or a .geojson file.</p>
                     <code id="mapsFolder"></code>
                     <button class="link-btn" id="mapRefresh" type="button">Refresh the list</button>
                     <div id="mapProblems"></div>
                 </details>
+                <div id="overlayBox" hidden>
+                    <h3>Shapes over the map</h3>
+                    <div class="map-list" id="overlayList"></div>
+                </div>
                 <h3>Layers</h3>
                 <label class="toggle-row"><input type="checkbox" id="layerWarnings" checked> Warnings</label>
                 <label class="stack">Warning opacity
@@ -604,6 +649,9 @@
                 <label class="toggle-row" title="Ships from an AIS receiver connected to the server (ports.ini AIS_UDP_PORT or devices.ini AIS_TCP)"><input type="checkbox" id="layerAis"> AIS ships <span class="muted" id="aisState"></span></label>
                 <label class="toggle-row" title="IMO traffic separation schemes and other routeing measures (OpenStreetMap), and the shipping-lane network when zoomed in"><input type="checkbox" id="layerLanes"> Shipping lanes and traffic separation</label>
                 <label class="toggle-row" title="Your planned and flown flights, and those shared with you, as great-circle curves"><input type="checkbox" id="layerFlights"> Flights (planned and flown)</label>
+                <label class="toggle-row" title="The world's ports (UN/LOCODE). Click one to sail from, call at or sail to it."><input type="checkbox" id="layerPorts"> Ports</label>
+                <label class="toggle-row" title="Aerodromes: airports, and airfields when zoomed in. Click one to fly from, stop at or fly to it."><input type="checkbox" id="layerAerodromes"> Aerodromes</label>
+                <label class="toggle-row" title="Airways from the imported navigation data (Admin, Navigation data)"><input type="checkbox" id="layerAirways"> Airways</label>
                 <h3>Weather</h3>
                 <div id="weatherBox">
                     <select class="input" id="weatherLayer" aria-label="Weather layer"><option value="">Off</option></select>
@@ -617,6 +665,13 @@
                     <h3>3D globe</h3>
                     <label class="stack">Picture on the globe
                         <select class="input" id="globeImagery"></select>
+                    </label>
+                    <label class="stack" title="Sharper drawing and finer terrain and picture tiles, at the cost of more work for the graphics card">Detail
+                        <select class="input" id="globeDetail">
+                            <option value="normal">Normal</option>
+                            <option value="high" selected>High (sharp on high-resolution screens)</option>
+                            <option value="highest">Highest (needs a strong graphics card)</option>
+                        </select>
                     </label>
                     <label class="stack">Height exaggeration <span class="muted" id="globeExaggerationText">×1</span>
                         <input id="globeExaggeration" type="range" min="1" max="20" step="1" value="1">
@@ -748,10 +803,20 @@
         <p>The Routes page plans a voyage: waypoints on the chart or typed in, legs along great circles or rhumb lines, turns as arcs, a speed per leg, and the departure time. It lists the warnings within the corridor either side of the route, with when the ship passes each and whether it is in force then. Play the voyage to watch the ship move along it; warnings in force near the ship light up. Routes are saved to the database, and can be shared and exported to ECDIS as RTZ.</p>
         <h3>Shipping lanes and traffic separation</h3>
         <p>Plan along the shipping lanes (Routes page) finds the shortest sea route between ports (UN/LOCODE or name) or positions over a world network of shipping lanes, through the canals and straits you allow. Where it meets an IMO traffic separation scheme it follows the lanes in their direction of traffic. The result becomes ordinary waypoints you can change. Every route, however made, is checked against COLREG Rule 10: going against the traffic flow, crossing a lane at a sharp angle, crossing a separation zone, and using inshore traffic zones. Shipping lanes (Layers) draws the schemes on the chart. Lanes are a planning aid from OpenStreetMap and Eurostat data: check against the official chart and notices to mariners.</p>
+        <h3>Port calls and waiting</h3>
+        <p>Each waypoint has a Wait column: the hours the ship spends there (a port call, an anchorage, waiting for a pilot). The ETAs after it move on by that much, and the waypoint shows its arrival and departure. In Plan along the shipping lanes, add port calls with the hours in each port, or switch on Layers &gt; Ports and click a port to sail from, call at or sail to it.</p>
+        <h3>Starting soon</h3>
+        <p>On the Routes and Flights pages, Starting soon lists the warnings and NOTAMs that are not yet in force when the ship or aircraft is there, but start within the hours you choose (1 to 5) after it has gone by: a delay would put it in them.</p>
+        <h3>Shapes and GeoTIFF maps</h3>
+        <p>Administrators can add a GeoTIFF picture (.tif) as a base map, and shapes to draw over any map: a shapefile (.shp with its .dbf and .prj, zipped) or a .geojson file. Switch shapes on under Layers; click a shape's outline to see its attributes. A folder of map tiles may be laid out z/x/y or z/y/x: the application finds which from the pictures.</p>
         <h3>Fuel on passage</h3>
         <p>Give a ship's fuel use per day at its design speed, and the route shows the fuel for the voyage at the planned speeds, with an allowance for head winds and seas from the loaded weather forecast.</p>
         <h3>Flights</h3>
         <p>The Flights page plans a flight between aerodromes (ICAO or IATA), navaids or positions, along an ICAO item 15 route (DCT, waypoints, positions such as 2830N07712E, and airways once an administrator has imported a navigation database). It gives the climb, cruise and descent, a navigation log with true and magnetic courses and headings (World Magnetic Model), winds and temperatures aloft from the loaded forecast, ground speeds and times, the fuel (taxi, trip, contingency, alternate, final reserve, extra), the NOTAMs and warnings at the flight's levels when it passes them, and the ICAO flight plan message. Flight plan PDF prints all of this. Planned flights are saved and can be shared; flown tracks (GPX, KML, IGC, CSV) can be imported. Trips are drawn as great-circle curves on the chart and at their altitudes on the 3D globe. The figures are for planning: check them against the aircraft's flight manual and official briefing.</p>
+        <h3>Journeys on the 3D globe</h3>
+        <p>With the globe open, playing a voyage (Routes page, Voyage) or a flight (Flights page, Fly it) moves the ship or aircraft on the globe too: the whole path faint, the part travelled bright, the aircraft at its planned altitude as it climbs and descends. With Keep the ship (or aircraft) in view, the globe turns to follow it while it moves; pause to look around freely.</p>
+        <h3>Stops and holding</h3>
+        <p>A flight can stop on the way: add stops with the route to each and the minutes on the ground. Each sector gets its own fuel, flight plan and NOTAMs; the next leaves after the ground time. Holding (fix and minutes, such as PAXIM 15) adds the time and holding fuel at that fix. Layers &gt; Aerodromes lets you click an aerodrome to fly from, stop at, fly to or use as the alternate; Layers &gt; Airways draws imported airways.</p>
         <h3>Shortest leg</h3>
         <p>The plane button on the map (or L) gives the great-circle distance between two airports, navaids, waypoints or positions, with the initial and final true and magnetic courses, the rhumb-line distance, and the time at a speed you give. Type the two places or click them on the chart.</p>
         <h3>Avoiding warnings</h3>
@@ -811,6 +876,8 @@
 <script src="js/vector-basemap.js"></script>
 <script src="js/app.js"></script>
 <script src="js/routes.js"></script>
+<script src="js/pickmenu.js"></script>
+<script src="js/overlays.js"></script>
 <script src="js/sealanes.js"></script>
 <script src="js/flights.js"></script>
 <script src="js/features.js"></script>

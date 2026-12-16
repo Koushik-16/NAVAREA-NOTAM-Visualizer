@@ -24,7 +24,7 @@
     var app = null;
     var $ = function (id) { return document.getElementById(id); };
 
-    var globe = { on: false, widget: null, loading: null, terrain: null, overlay: null, warnings: null, ships: null, flights: null, flightList: [],
+    var globe = { mirrors: new Map(), mirrorTimer: null, on: false, widget: null, loading: null, terrain: null, overlay: null, warnings: null, ships: null, flights: null, flightList: [],
         request: null, aisTimer: null, tiles: new Map(), handler: null, zoomFrame: 0, viewKey: null };
 
     // ---- Loading Cesium on first use ----
@@ -415,6 +415,27 @@
             : 'Heights: none (smooth globe)';
     }
 
+    /**
+     * How sharp the globe is drawn. Normal: Cesium's defaults. High: at the screen's real pixel density (sharp on
+     * high-resolution screens) and with finer terrain and picture tiles. Highest: finer still. Each step asks more of
+     * the graphics card and loads more tiles.
+     */
+    var DETAIL = {
+        normal: { device: false, error: 2, cache: 100 },
+        high: { device: true, error: 1.5, cache: 300 },
+        highest: { device: true, error: 1, cache: 600 }
+    };
+
+    function applyDetail(widget) {
+        var choice = DETAIL[$('globeDetail').value] || DETAIL.normal;
+        app.storedSet('navnotam.globeDetail', $('globeDetail').value);
+        widget.useBrowserRecommendedResolution = !choice.device;
+        widget.resolutionScale = choice.device ? Math.max(1, Math.min(window.devicePixelRatio || 1, 2)) : 1;
+        widget.scene.globe.maximumScreenSpaceError = choice.error;
+        widget.scene.globe.tileCacheSize = choice.cache;
+        widget.scene.requestRender();
+    }
+
     function createWidget(Cesium, terrainInfo) {
         var widget = new Cesium.CesiumWidget($('globe'), {
             baseLayer: Cesium.ImageryLayer.fromProviderAsync(Cesium.TileMapServiceImageryProvider.fromUrl(Cesium.buildModuleUrl('Assets/Textures/NaturalEarthII'))),
@@ -426,6 +447,7 @@
         widget.scene.globe.depthTestAgainstTerrain = false;
         widget.scene.globe.baseColor = Cesium.Color.fromCssColorString('#0b2236');
         widget.scene.globe.showGroundAtmosphere = true;
+        applyDetail(widget);
         var controller = widget.scene.screenSpaceCameraController;
         controller.enableCollisionDetection = true;
         // A touchpad pinch reaches the page as Ctrl + wheel, which Cesium ignores by default; zoom with it too.
@@ -443,9 +465,11 @@
         globe.warnings = new Cesium.CustomDataSource('warnings');
         globe.ships = new Cesium.CustomDataSource('ships');
         globe.flights = new Cesium.CustomDataSource('flights');
+        globe.journeySource = new Cesium.CustomDataSource('journey');
         widget.dataSources.add(globe.warnings);
         widget.dataSources.add(globe.ships);
         widget.dataSources.add(globe.flights);
+        widget.dataSources.add(globe.journeySource);
 
         globe.handler = new Cesium.ScreenSpaceEventHandler(widget.scene.canvas);
         globe.handler.setInputAction(function (click) {
@@ -502,6 +526,11 @@
                 loadWarnings();
                 loadShips();
                 drawFlights();
+                drawJourney();
+                document.dispatchEvent(new CustomEvent('navglobe:open'));
+                clearInterval(globe.mirrorTimer);
+                syncMirrors();
+                globe.mirrorTimer = setInterval(function () { if (!document.hidden) { syncMirrors(); } }, 600);
                 clearInterval(globe.aisTimer);
                 globe.aisTimer = setInterval(function () { if (!document.hidden) { loadShips(); } }, 10000);
                 button.setAttribute('aria-pressed', 'true');
@@ -513,6 +542,11 @@
             return;
         }
         globe.on = false;
+        clearInterval(globe.mirrorTimer);
+        if (globe.journey && globe.journey.following && globe.widget) {
+            globe.widget.camera.lookAtTransform(window.Cesium.Matrix4.IDENTITY);
+            globe.journey.following = false;
+        }
         clearInterval(globe.aisTimer);
         if (globe.request) { globe.request.abort(); globe.request = null; }
         cancelAnimationFrame(globe.zoomFrame);
@@ -525,6 +559,257 @@
         button.classList.remove('on');
         app.storedSet('navnotam.globe', 'off');
         app.map.updateSize();
+    }
+
+    // ---- A journey played on the globe: a ship's voyage (js/routes.js) or a flight (js/flights.js) ----
+
+    var VEHICLE_ICONS = {};
+
+    /** A ship or an aircraft seen from above, pointing up (north), drawn once on a canvas. */
+    function vehicleIcon(kind, color) {
+        var key = kind + color;
+        if (VEHICLE_ICONS[key]) { return VEHICLE_ICONS[key]; }
+        var canvas = document.createElement('canvas');
+        canvas.width = 48;
+        canvas.height = 48;
+        var g = canvas.getContext('2d');
+        g.fillStyle = color;
+        g.strokeStyle = '#000';
+        g.lineWidth = 2;
+        g.beginPath();
+        if (kind === 'aircraft') {
+            g.moveTo(24, 3); g.lineTo(28, 18); g.lineTo(45, 27); g.lineTo(45, 31); g.lineTo(28, 27); g.lineTo(27, 38);
+            g.lineTo(33, 43); g.lineTo(33, 46); g.lineTo(24, 43); g.lineTo(15, 46); g.lineTo(15, 43); g.lineTo(21, 38);
+            g.lineTo(20, 27); g.lineTo(3, 31); g.lineTo(3, 27); g.lineTo(20, 18);
+        } else {
+            g.moveTo(24, 3); g.quadraticCurveTo(35, 14, 34, 28); g.lineTo(33, 44); g.lineTo(15, 44); g.lineTo(14, 28);
+            g.quadraticCurveTo(13, 14, 24, 3);
+        }
+        g.closePath();
+        g.fill();
+        g.stroke();
+        VEHICLE_ICONS[key] = canvas.toDataURL('image/png');
+        return VEHICLE_ICONS[key];
+    }
+
+    function journeyHeight(altFt) {
+        var exaggeration = Number($('globeExaggeration').value) || 1;
+        return Math.max(0, (altFt || 0) * FT * exaggeration) + (globe.journey && globe.journey.kind === 'ship' ? 10 : 0);
+    }
+
+    /** The whole path, faint, and what has been travelled, bright; the vehicle where it is now. */
+    function drawJourney() {
+        if (!globe.widget || !globe.journeySource) { return; }
+        var Cesium = window.Cesium;
+        var entities = globe.journeySource.entities;
+        entities.removeAll();
+        var j = globe.journey;
+        if (!j || j.points.length < 2) { globe.widget.scene.requestRender(); return; }
+        var color = Cesium.Color.fromCssColorString(j.color || '#ffe14d');
+        var flat = [];
+        j.points.forEach(function (p) { flat.push(p[1], p[0], journeyHeight(p[2])); });
+        entities.add({ polyline: { positions: Cesium.Cartesian3.fromDegreesArrayHeights(flat), width: 2, material: color.withAlpha(0.35) } });
+        entities.add({ polyline: { width: 4, positions: new Cesium.CallbackProperty(function () { return j.trail || []; }, false),
+            material: new Cesium.PolylineOutlineMaterialProperty({ color: color, outlineColor: Cesium.Color.BLACK, outlineWidth: 1 }) } });
+        j.vehicle = entities.add({
+            position: new Cesium.CallbackProperty(function () { return j.position; }, false),
+            billboard: { image: vehicleIcon(j.kind, j.color || '#ffe14d'), width: 30, height: 30, alignedAxis: Cesium.Cartesian3.UNIT_Z,
+                rotation: new Cesium.CallbackProperty(function () { return -Cesium.Math.toRadians(j.heading || 0); }, false),
+                disableDepthTestDistance: Number.POSITIVE_INFINITY },
+            label: { text: new Cesium.CallbackProperty(function () { return j.label || ''; }, false), font: '12px sans-serif',
+                fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+                pixelOffset: new Cesium.Cartesian2(0, -26), disableDepthTestDistance: Number.POSITIVE_INFINITY }
+        });
+        if (j.at) { moveJourney(j.at); }
+        globe.widget.scene.requestRender();
+    }
+
+    /** at: { lat, lon, altFt, heading, index (path point before the vehicle), label, follow }. */
+    function moveJourney(at) {
+        var j = globe.journey;
+        if (!j) { return; }
+        j.at = at;
+        if (!globe.widget || !globe.on) { return; }
+        var Cesium = window.Cesium;
+        j.position = Cesium.Cartesian3.fromDegrees(at.lon, at.lat, journeyHeight(at.altFt));
+        j.heading = at.heading;
+        j.label = at.label;
+        var flat = [];
+        for (var i = 0; i <= Math.min(at.index, j.points.length - 1); i++) {
+            flat.push(j.points[i][1], j.points[i][0], journeyHeight(j.points[i][2]));
+        }
+        flat.push(at.lon, at.lat, journeyHeight(at.altFt));
+        j.trail = flat.length >= 6 ? Cesium.Cartesian3.fromDegreesArrayHeights(flat) : [];
+        var camera = globe.widget.camera;
+        if (at.follow) {
+            // Keep looking at the vehicle from where the camera is, at the same distance, as it moves.
+            if (!j.following) {
+                j.following = true;
+                j.range = Math.max(4000, Math.min(4e6, Cesium.Cartesian3.distance(camera.positionWC, j.position)));
+                j.headingView = camera.heading;
+                j.pitch = Math.min(-0.2, camera.pitch);
+            }
+            camera.lookAt(j.position, new Cesium.HeadingPitchRange(j.headingView, j.pitch, j.range));
+        } else if (j.following) {
+            j.following = false;
+            camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+        }
+        globe.widget.scene.requestRender();
+    }
+
+    function clearJourney(owner) {
+        if (!globe.journey || (owner && globe.journey.owner !== owner)) { return; }
+        if (globe.journey.following && globe.widget) { globe.widget.camera.lookAtTransform(window.Cesium.Matrix4.IDENTITY); }
+        globe.journey = null;
+        drawJourney();
+    }
+
+    // ---- Chart layers on the globe: lanes, ports, routes, flight plans, aerodromes, airways, shapes ----
+
+    /** Features drawn per layer at most, so a crowded view stays smooth. */
+    var MIRROR_MAX_FEATURES = 8000;
+    /** Height of mirrored shapes above the sea or ground, in metres (the globe does not hide them behind terrain). */
+    var MIRROR_HEIGHT = 30;
+
+    /**
+     * Every chart layer marked with layer.set('globe', true) is drawn on the globe too, in the colours, sizes and
+     * labels its own style gives at the chart's present zoom. A layer is drawn again whenever its features, its
+     * visibility or the zoom change.
+     */
+    function syncMirrors() {
+        if (!globe.on || !globe.widget) { return; }
+        var Cesium = window.Cesium;
+        var scene = globe.widget.scene;
+        var view = app.map.getView();
+        var resolution = view.getResolution();
+        var zoom = Math.round(view.getZoom() || 0);
+        var seen = new Set();
+        var changed = false;
+        app.map.getLayers().getArray().forEach(function (layer) {
+            if (!layer.get('globe') || !layer.getVisible() || !layer.getSource || !layer.getSource() || !layer.getSource().getFeatures) { return; }
+            seen.add(layer);
+            var key = layer.getSource().getRevision() + ':' + layer.getRevision() + ':' + zoom;
+            var held = globe.mirrors.get(layer);
+            if (held && held.key === key) { return; }
+            if (held) { removeMirror(held); }
+            globe.mirrors.set(layer, buildMirror(Cesium, scene, layer, resolution, key));
+            changed = true;
+        });
+        globe.mirrors.forEach(function (held, layer) {
+            if (!seen.has(layer)) {
+                removeMirror(held);
+                globe.mirrors.delete(layer);
+                changed = true;
+            }
+        });
+        if (changed) { scene.requestRender(); }
+    }
+
+    function removeMirror(held) {
+        held.collections.forEach(function (c) { globe.widget.scene.primitives.remove(c); });
+    }
+
+    function cesiumColor(Cesium, color) {
+        if (!color) { return null; }
+        if (Array.isArray(color)) {
+            return Cesium.Color.fromBytes(color[0], color[1], color[2], Math.round((color[3] === undefined ? 1 : color[3]) * 255));
+        }
+        return typeof color === 'string' ? Cesium.Color.fromCssColorString(color) : null;
+    }
+
+    function buildMirror(Cesium, scene, layer, resolution, key) {
+        var lines = scene.primitives.add(new Cesium.PolylineCollection());
+        var points = scene.primitives.add(new Cesium.PointPrimitiveCollection());
+        var labels = scene.primitives.add(new Cesium.LabelCollection());
+        var held = { key: key, collections: [lines, points, labels] };
+        var features = layer.getSource().getFeatures();
+        var layerStyle = layer.getStyleFunction();
+        for (var i = 0; i < features.length && i < MIRROR_MAX_FEATURES; i++) {
+            var feature = features[i];
+            var kind = feature.get('kind');
+            if (kind === 'aircraft' || kind === 'ship') { continue; }
+            var styleFn = feature.getStyleFunction() || layerStyle;
+            var styles = styleFn ? styleFn(feature, resolution) : null;
+            if (!styles) { continue; }
+            if (!Array.isArray(styles)) { styles = [styles]; }
+            // The topmost stroke gives the colour; an outline under it makes the line a little wider.
+            var stroke = null;
+            var width = 0;
+            styles.forEach(function (s) {
+                var st = s.getStroke && s.getStroke();
+                if (st && st.getColor()) {
+                    width = Math.max(width, st.getWidth() || 1);
+                    if (!(s.getGeometry && typeof s.getGeometry() === 'function')) { stroke = st; }
+                }
+            });
+            styles.forEach(function (s) {
+                var geometry = feature.getGeometry();
+                var custom = s.getGeometryFunction && s.getGeometry() ? s.getGeometryFunction()(feature) : null;
+                if (custom) { geometry = custom; }
+                if (!geometry) { return; }
+                mirrorGeometry(Cesium, held, geometry, s, custom ? s.getStroke && s.getStroke() : stroke, custom ? null : width);
+            });
+        }
+        return held;
+    }
+
+    function positionsOf(Cesium, coordinates) {
+        var flat = [];
+        coordinates.forEach(function (c) {
+            var ll = ol.proj.toLonLat(c);
+            flat.push(ll[0], ll[1], MIRROR_HEIGHT);
+        });
+        return Cesium.Cartesian3.fromDegreesArrayHeights(flat);
+    }
+
+    function mirrorGeometry(Cesium, held, geometry, style, stroke, width) {
+        var lines = held.collections[0];
+        var points = held.collections[1];
+        var labels = held.collections[2];
+        var type = geometry.getType();
+        var addLine = function (coordinates) {
+            if (!stroke || coordinates.length < 2) { return; }
+            var color = cesiumColor(Cesium, stroke.getColor());
+            if (!color) { return; }
+            lines.add({ positions: positionsOf(Cesium, coordinates), width: Math.max(1.5, Math.min(6, width || stroke.getWidth() || 1.5)),
+                material: Cesium.Material.fromType('Color', { color: color }) });
+        };
+        if (type === 'LineString') {
+            addLine(geometry.getCoordinates());
+        } else if (type === 'MultiLineString') {
+            geometry.getCoordinates().forEach(addLine);
+        } else if (type === 'Polygon') {
+            geometry.getCoordinates().forEach(addLine);
+        } else if (type === 'MultiPolygon') {
+            geometry.getCoordinates().forEach(function (polygon) { polygon.forEach(addLine); });
+        } else if (type === 'Circle') {
+            addLine(ol.geom.Polygon.fromCircle(geometry, 64).getCoordinates()[0]);
+        } else if (type === 'GeometryCollection') {
+            geometry.getGeometries().forEach(function (g) { mirrorGeometry(Cesium, held, g, style, stroke, width); });
+            return;
+        }
+        if (type !== 'Point' && type !== 'MultiPoint') { return; }
+        var spots = type === 'Point' ? [geometry.getCoordinates()] : geometry.getCoordinates();
+        var image = style.getImage && style.getImage();
+        var text = style.getText && style.getText();
+        spots.forEach(function (c) {
+            var ll = ol.proj.toLonLat(c);
+            var position = Cesium.Cartesian3.fromDegrees(ll[0], ll[1], MIRROR_HEIGHT);
+            if (image && image.getFill) {
+                var fill = image.getFill() && cesiumColor(Cesium, image.getFill().getColor());
+                var edge = image.getStroke && image.getStroke() && cesiumColor(Cesium, image.getStroke().getColor());
+                var radius = image.getRadius ? image.getRadius() : 4;
+                points.add({ position: position, color: fill || Cesium.Color.WHITE, pixelSize: Math.max(4, Math.min(16, radius * 2)),
+                    outlineColor: edge || Cesium.Color.BLACK, outlineWidth: edge ? 1.5 : 0, disableDepthTestDistance: Number.POSITIVE_INFINITY });
+            }
+            var words = text && text.getText();
+            if (words) {
+                var textFill = text.getFill() && cesiumColor(Cesium, text.getFill().getColor());
+                labels.add({ position: position, text: String(Array.isArray(words) ? words.join('') : words), font: text.getFont() || '11px sans-serif',
+                    fillColor: textFill || Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+                    pixelOffset: new Cesium.Cartesian2(text.getOffsetX() || 0, (text.getOffsetY() || 0) - 2), disableDepthTestDistance: Number.POSITIVE_INFINITY });
+            }
+        });
     }
 
     // ---- Flights at their altitudes (from js/flights.js) ----
@@ -594,6 +879,18 @@
             capture: capture,
             /** The Cesium widget once the globe has been opened (for tools and checks), otherwise null. */
             widget: function () { return globe.widget; },
+            /**
+             * A journey to play on the globe: { owner, kind: 'ship' | 'aircraft', name, color, points: [[lat, lon, altFt], ...] }.
+             * The same points (by key) are not drawn again.
+             */
+            setJourney: function (journey) {
+                if (globe.journey && journey && globe.journey.key === journey.key && globe.journey.owner === journey.owner) { return; }
+                if (globe.journey && globe.journey.following && globe.widget) { globe.widget.camera.lookAtTransform(window.Cesium.Matrix4.IDENTITY); }
+                globe.journey = journey;
+                drawJourney();
+            },
+            moveJourney: moveJourney,
+            clearJourney: clearJourney,
             /** Flights to draw at their altitudes; with show, the globe opens and flies to them. */
             setFlights: function (list, show) {
                 globe.flightList = list || [];
@@ -611,7 +908,9 @@
         };
         $('globeBtn').addEventListener('click', function () { setGlobe(!globe.on); });
         $('globeImagery').addEventListener('change', function () { if (globe.widget) { applyImagery(); } });
-        $('globeExaggeration').addEventListener('input', function () { if (globe.widget) { applyExaggeration(); drawFlights(); } });
+        if (DETAIL[app.storedGet('navnotam.globeDetail')]) { $('globeDetail').value = app.storedGet('navnotam.globeDetail'); }
+        $('globeDetail').addEventListener('change', function () { if (globe.widget) { applyDetail(globe.widget); } });
+        $('globeExaggeration').addEventListener('input', function () { if (globe.widget) { applyExaggeration(); drawFlights(); drawJourney(); } });
         $('globeVolumes').addEventListener('change', loadWarnings);
         $('globeLight').addEventListener('change', function () {
             if (!globe.widget) { return; }

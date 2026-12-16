@@ -19,6 +19,10 @@
     var state = { flight: blankFlight(), plan: null, track: null, aircraft: [], trips: [], dirty: false, request: null };
     var layers = { plan: null, planSource: null, trips: null, tripsSource: null, leg: null, legSource: null };
     var leg = { open: false, picking: 'from' };
+    var places = { aerodromes: null, aerodromeSource: null, airways: null, airwaySource: null, request: null, airwayRequest: null };
+    var MAX_STOPS = 8;
+    var AERODROMES_MIN_ZOOM = 4;
+    var AIRWAYS_MIN_ZOOM = 5;
     var suggestTimer = null;
 
     function blankFlight() {
@@ -26,6 +30,9 @@
     }
 
     // ---- Small helpers ----
+
+    /** "20 Dec 0300Z": the date and time without the year, for tables. */
+    function shortTime(iso) { return app.formatUtc(iso).replace(/ \d{4} /, ' '); }
 
     function fmt(v, digits) { return v === null || v === undefined || isNaN(v) ? '–' : Number(v).toFixed(digits || 0); }
     function hhmm(minutes) { return minutes === null || minutes === undefined ? '–' : Math.floor(minutes / 60) + ':' + String(Math.round(minutes % 60)).padStart(2, '0'); }
@@ -78,8 +85,44 @@
             persons: numberOrNull('flPob'),
             remarks: $('flRemarks').value.trim() || null,
             shared: $('flShared').checked,
-            version: state.flight.version
+            version: state.flight.version,
+            stops: stops(),
+            holds: $('flHolds').value.trim() || null
         };
+    }
+
+    // ---- Stops on the way: an aerodrome, the route to it, and the minutes on the ground there ----
+
+    function addStop(stop) {
+        var box = $('flStops');
+        if (box.children.length >= MAX_STOPS) { app.toast('At most ' + MAX_STOPS + ' stops.', 'error'); return null; }
+        stop = stop || {};
+        var placeInput = app.el('input', { 'class': 'input', type: 'text', list: 'flPlaces', maxlength: '40', autocomplete: 'off', placeholder: 'VAAH',
+            'aria-label': 'Stop ' + (box.children.length + 1), value: stop.place || '' });
+        var route = app.el('input', { 'class': 'input mono', type: 'text', maxlength: '2000', autocomplete: 'off', placeholder: 'Route to it (DCT)',
+            'aria-label': 'Route to the stop', value: stop.route || '' });
+        var ground = app.el('input', { 'class': 'input num', type: 'number', min: '0', max: '1440', step: '5', value: stop.groundMinutes === undefined || stop.groundMinutes === null ? 45 : stop.groundMinutes,
+            'aria-label': 'Minutes on the ground', title: 'Minutes on the ground, from landing to the next off-block time' });
+        var row = app.el('div', { 'class': 'fl-stop' }, [placeInput, route, ground, app.el('span', { 'class': 'muted', text: 'min' }),
+            app.el('button', { type: 'button', 'class': 'icon-btn small', 'aria-label': 'Remove this stop', title: 'Remove', onclick: function () { row.remove(); stopsChanged(); } }, [app.icon('close')])]);
+        placeInput.addEventListener('input', function () { suggestPlaces(placeInput); });
+        [placeInput, route, ground].forEach(function (el) { el.addEventListener('change', stopsChanged); });
+        box.appendChild(row);
+        stopsChanged();
+        return placeInput;
+    }
+
+    function stops() {
+        return Array.prototype.map.call($('flStops').children, function (row) {
+            var inputs = row.querySelectorAll('input');
+            var minutes = Number(inputs[2].value);
+            return { place: inputs[0].value.trim(), route: inputs[1].value.trim(), groundMinutes: minutes >= 0 && minutes <= 1440 ? Math.round(minutes) : 45 };
+        }).filter(function (s) { return s.place; });
+    }
+
+    function stopsChanged() {
+        $('flRouteLabel').textContent = $('flStops').children.length ? 'Route of the last sector, from the last stop' : 'Route';
+        changed();
     }
 
     function fill(i) {
@@ -101,6 +144,10 @@
         $('flPob').value = i.persons === null || i.persons === undefined ? '' : i.persons;
         $('flRemarks').value = i.remarks || '';
         $('flShared').checked = !!i.shared;
+        $('flHolds').value = i.holds || '';
+        $('flStops').textContent = '';
+        (i.stops || []).forEach(function (s) { addStop(s); });
+        $('flRouteLabel').textContent = (i.stops || []).length ? 'Route of the last sector, from the last stop' : 'Route';
     }
 
     function renderState() {
@@ -146,10 +193,13 @@
         var fuel = p.fuel;
         var summary = $('flSummary');
         summary.textContent = '';
-        [['Distance', fmt(p.distanceNm) + ' NM'], ['Flight time', hhmm(p.flightMinutes)], ['Block fuel', fmt(fuel.block) + ' ' + fuel.unit],
-            ['Landing', app.formatUtc(p.landing)], ['Wind component', (p.averageWindComponentKn >= 0 ? '+' : '') + p.averageWindComponentKn + ' kn'],
-            ['Top of climb', fmt(p.topOfClimbNm) + ' NM'], ['Top of descent', fmt(p.topOfDescentNm) + ' NM'], ['Endurance', hhmm(fuel.enduranceMinutes)]
-        ].forEach(function (item) {
+        var items = p.sectors ? [['Distance', fmt(p.distanceNm) + ' NM'], ['Flying', hhmm(p.flightMinutes)], ['Off block to landing', hhmm(p.journeyMinutes)],
+            ['Stops', String(p.sectors.length - 1)], ['Landing', app.formatUtc(p.landing)], ['Fuel burnt', fmt(fuel.journeyBurn) + ' ' + fuel.unit],
+            ['First block fuel', fmt(fuel.block) + ' ' + fuel.unit], ['Wind component', (p.averageWindComponentKn >= 0 ? '+' : '') + p.averageWindComponentKn + ' kn']]
+            : [['Distance', fmt(p.distanceNm) + ' NM'], ['Flight time', hhmm(p.flightMinutes)], ['Block fuel', fmt(fuel.block) + ' ' + fuel.unit],
+                ['Landing', app.formatUtc(p.landing)], ['Wind component', (p.averageWindComponentKn >= 0 ? '+' : '') + p.averageWindComponentKn + ' kn'],
+                ['Top of climb', fmt(p.topOfClimbNm) + ' NM'], ['Top of descent', fmt(p.topOfDescentNm) + ' NM'], ['Endurance', hhmm(fuel.enduranceMinutes)]];
+        items.forEach(function (item) {
             summary.appendChild(app.el('div', {}, [app.el('span', { 'class': 'muted', text: item[0] }), app.el('b', { text: item[1] })]));
         });
 
@@ -158,8 +208,52 @@
         (p.notes || []).forEach(function (n) { notes.appendChild(app.el('p', { 'class': 'notice-inline', text: n })); });
 
         $('flFuel').textContent = '';
+        if (p.sectors) {
+            renderSectors(p);
+        } else {
+            $('flFuel').appendChild(fuelList(p, fuel));
+        }
+
+        renderLog(p);
+        renderNotams(p);
+        renderWeather(p);
+        $('flFpl').textContent = p.fpl;
+    }
+
+    /** Each sector of a flight with stops: times, distance, fuel and the time on the ground after it. */
+    function renderSectors(p) {
+        var box = $('flFuel');
+        var table = app.el('table', { 'class': 'rt-table fl-sectors' });
+        table.appendChild(app.el('thead', {}, [app.el('tr', {}, ['#', 'From – to', 'Off block', 'Landing', 'NM', 'Time', 'Trip', 'Block', 'Ground'].map(function (h) {
+            return app.el('th', { text: h });
+        }))]));
+        var body = app.el('tbody');
+        p.sectors.forEach(function (s) {
+            body.appendChild(app.el('tr', {}, [
+                app.el('td', { text: String(s.sector) }),
+                app.el('td', { text: s.departure.ident + ' – ' + s.destination.ident }),
+                app.el('td', { 'class': 'num', text: shortTime(s.offBlock) }),
+                app.el('td', { 'class': 'num', text: shortTime(s.landing) }),
+                app.el('td', { 'class': 'num', text: fmt(s.distanceNm) }),
+                app.el('td', { 'class': 'num', text: hhmm(s.flightMinutes) }),
+                app.el('td', { 'class': 'num', text: fmt(s.fuel.trip, 1) }),
+                app.el('td', { 'class': 'num', text: fmt(s.fuel.block, 1) }),
+                app.el('td', { 'class': 'num', text: s.groundMinutesAfter === undefined ? '' : hhmm(s.groundMinutesAfter) })
+            ]));
+        });
+        table.appendChild(body);
+        box.appendChild(app.el('div', { 'class': 'rt-table-wrap' }, [table]));
+        box.appendChild(app.el('p', { 'class': 'muted', text: 'Fuel in ' + p.fuel.unit + '. Each sector carries its own reserves; the alternate is for the last sector. Open a sector below for its full fuel.' }));
+        p.sectors.forEach(function (s) {
+            var fold = app.el('details', { 'class': 'fold' }, [app.el('summary', {}, [app.el('h3', { text: 'Sector ' + s.sector + ': ' + s.departure.ident + ' – ' + s.destination.ident })])]);
+            fold.appendChild(fuelList(s, s.fuel));
+            box.appendChild(fold);
+        });
+    }
+
+    function fuelList(p, fuel) {
         var u = ' ' + fuel.unit;
-        $('flFuel').appendChild(kvList([
+        return kvList([
             ['Taxi', fmt(fuel.taxi, 1) + u],
             ['Trip', fmt(fuel.trip, 1) + u],
             ['Contingency', fmt(fuel.contingency, 1) + u + ' (' + fuel.contingencyPct + ' % of trip, at least 5 min holding)'],
@@ -169,11 +263,10 @@
             ['Extra', fmt(fuel.extra, 1) + u],
             ['Block fuel', fmt(fuel.block, 1) + u + ' of ' + fmt(fuel.usable) + u + ' usable'],
             ['At landing', fmt(fuel.landing, 1) + u]
-        ]));
+        ]);
+    }
 
-        renderLog(p);
-        renderNotams(p);
-
+    function renderWeather(p) {
         var w = p.weather;
         var wx = $('flWeather');
         wx.textContent = '';
@@ -193,8 +286,6 @@
             ['Magnetic model', p.magneticModel || 'not installed']
         ]));
         wx.appendChild(app.el('p', { 'class': 'muted', text: 'Forecast GRIB2 files with pressure levels (for example GFS from scripts/get-weather.py) go in the weather folder. There is no METAR/TAF without a network.' }));
-
-        $('flFpl').textContent = p.fpl;
     }
 
     function renderLog(p) {
@@ -204,16 +295,37 @@
         var heads = ['To', 'Via', 'Alt ft', 'TC', 'Var', 'MC', 'Wind', 'OAT', 'TAS', 'WCA', 'TH', 'MH', 'GS', 'Dist', 'Total', 'Min', 'ETA', 'Fuel ' + unit, 'Used'];
         table.appendChild(app.el('thead', {}, [app.el('tr', {}, heads.map(function (h) { return app.el('th', { text: h }); }))]));
         var body = app.el('tbody');
+        var sector = null;
         p.navLog.forEach(function (r) {
+            if (p.sectors && r.sector !== sector) {
+                sector = r.sector;
+                var s = p.sectors[sector - 1];
+                body.appendChild(app.el('tr', { 'class': 'fl-sector-row' }, [app.el('td', { colspan: String(heads.length),
+                    text: 'Sector ' + sector + ': ' + s.departure.ident + ' – ' + s.destination.ident + ', off block ' + app.formatUtc(s.offBlock) }) ]));
+            }
+            if (r.phase === 'HOLD' || r.phase === 'GROUND') {
+                var what = r.phase === 'HOLD' ? 'Holding at ' + r.to + ', ' + fmt(r.altitudeFt) + ' ft' : 'On the ground at ' + r.to;
+                var special = app.el('tr', { 'class': 'fl-special-row' }, [
+                    app.el('td', { text: r.to }),
+                    app.el('td', { text: r.via }),
+                    app.el('td', { colspan: '13', text: what }),
+                    app.el('td', { 'class': 'num', text: fmt(r.legMinutes) }),
+                    app.el('td', { 'class': 'num', text: app.formatUtc(r.eta).slice(-5) }),
+                    app.el('td', { 'class': 'num', text: fmt(r.legFuel, 1) }),
+                    app.el('td', { 'class': 'num', text: fmt(r.fuelUsed) })
+                ]);
+                body.appendChild(special);
+                return;
+            }
             var tr = app.el('tr', {}, [
                 app.el('td', { text: r.to, title: (r.toName || '') + ' ' + app.formatPosition(r.lat, r.lon) }),
                 app.el('td', { text: r.via }),
                 app.el('td', { 'class': 'num', text: String(r.altitudeFt) }),
                 app.el('td', { 'class': 'num', text: three(r.trueCourse) }),
-                app.el('td', { 'class': 'num', text: r.variation === null ? '–' : (r.variation >= 0 ? r.variation.toFixed(1) + 'E' : (-r.variation).toFixed(1) + 'W') }),
+                app.el('td', { 'class': 'num', text: r.variation == null ? '–' : (r.variation >= 0 ? r.variation.toFixed(1) + 'E' : (-r.variation).toFixed(1) + 'W') }),
                 app.el('td', { 'class': 'num', text: three(r.magneticCourse) }),
                 app.el('td', { 'class': 'num', text: three(r.windFrom) + '/' + r.windKn }),
-                app.el('td', { 'class': 'num', text: r.temperatureC === null ? '–' : String(r.temperatureC) }),
+                app.el('td', { 'class': 'num', text: r.temperatureC == null ? '–' : String(r.temperatureC) }),
                 app.el('td', { 'class': 'num', text: String(r.tasKn) }),
                 app.el('td', { 'class': 'num', text: (r.windCorrection > 0 ? '+' : '') + r.windCorrection }),
                 app.el('td', { 'class': 'num', text: three(r.trueHeading) }),
@@ -234,7 +346,34 @@
         table.appendChild(body);
     }
 
+    /** NOTAMs not in force when the flight passes, but starting within the chosen hours after it has gone by. */
+    function renderSoon(p) {
+        var box = $('flSoon');
+        var hours = Number($('flSoonHours').value) || 3;
+        var soon = p.notams.filter(function (n) { return n.startsInHours !== undefined && n.startsInHours <= hours; })
+            .sort(function (a, b) { return a.startsInHours - b.startsInHours; });
+        box.textContent = '';
+        $('flSoonCount').textContent = soon.length ? String(soon.length) : '';
+        if (!soon.length) {
+            box.appendChild(app.el('div', { 'class': 'empty', text: 'No NOTAM or warning near the route starts within ' + hours + ' h after the flight passes.' }));
+            return;
+        }
+        soon.forEach(function (n) {
+            var where = n.reason === 'ROUTE' ? fmt(n.alongNm) + ' NM along, at ' + fmt(n.altitudeFt) + ' ft' : n.reason.charAt(0) + n.reason.slice(1).toLowerCase() + ' ' + (n.location || '');
+            var minutes = Math.round(n.startsInHours * 60);
+            var card = app.el('button', { type: 'button', 'class': 'card fl-notam sev-' + n.severity }, [
+                app.el('div', { 'class': 'row spread' }, [app.el('b', { text: n.identifier }),
+                    app.el('span', { 'class': 'badge UPCOMING', text: 'starts ' + (minutes < 60 ? minutes + ' min' : Math.floor(minutes / 60) + ' h ' + String(minutes % 60).padStart(2, '0') + ' min') + ' after' })]),
+                app.el('div', { 'class': 'muted', text: where + (n.sector ? ' · sector ' + n.sector : '') + ' · passed ' + app.formatUtc(n.eta) + ' · in force from ' + app.formatUtc(n.validFrom) }),
+                app.el('div', { 'class': 'snippet', text: (n.snippet || '').replace(/\s+/g, ' ') })
+            ]);
+            card.addEventListener('click', function () { app.selectWarning(n.id, true); });
+            box.appendChild(card);
+        });
+    }
+
     function renderNotams(p) {
+        renderSoon(p);
         var box = $('flNotams');
         box.textContent = '';
         var only = $('flOnlyAffecting').checked;
@@ -249,7 +388,7 @@
             var where = n.reason === 'ROUTE' ? fmt(n.alongNm) + ' NM along, at ' + fmt(n.altitudeFt) + ' ft' : n.reason.charAt(0) + n.reason.slice(1).toLowerCase() + ' ' + (n.location || '');
             var limits = n.lowerLimit || n.upperLimit ? (n.lowerLimit || '…') + ' – ' + (n.upperLimit || '…') : 'no limits given';
             var flags = [];
-            if (!n.inForceAtPass) { flags.push('not in force when passed'); }
+            if (n.startsInHours !== undefined) { flags.push('starts ' + n.startsInHours.toFixed(1) + ' h after'); } else if (!n.inForceAtPass) { flags.push('not in force when passed'); }
             if (n.atLevel === false) { flags.push('not at the flight\'s level'); }
             var card = app.el('button', { type: 'button', 'class': 'card fl-notam sev-' + n.severity + (n.affects ? '' : ' faded') }, [
                 app.el('div', { 'class': 'row spread' }, [app.el('b', { text: n.identifier }), app.el('span', { 'class': 'badge', text: n.severity })]),
@@ -272,7 +411,9 @@
             line.set('kind', 'path');
             source.addFeature(line);
             // Points in the same continuous longitudes as the drawn line.
-            var points = [[p.path[0][0], p.path[0][1], p.departure.ident, 'point']].concat(p.navLog.map(function (r) {
+            var points = [[p.path[0][0], p.path[0][1], p.departure.ident, 'point']].concat(p.navLog.filter(function (r) {
+                return r.phase !== 'HOLD' && r.phase !== 'GROUND';
+            }).map(function (r) {
                 return [r.lat, r.lon, r.to, r.toKind === 'PSEUDO' ? 'pseudo' : 'point'];
             }));
             var coords = lineCoords(points, 1, 0);
@@ -287,10 +428,152 @@
             t.set('kind', 'track');
             source.addFeature(t);
         }
+        prepareFly();
+    }
+
+    // ---- Flying it: the aircraft moving along the plan (or a flown track with times), on the chart and the globe ----
+
+    var fly = { hours: 0, playing: false, last: null, points: null, start: 0, duration: 0, key: 0, feature: null, heading: 0 };
+
+    /** [lat, lon (continuous), altitude ft, hours from take-off, distance flown or null] for the plan or the track. */
+    function prepareFly() {
+        stopFly();
+        fly.points = null;
+        fly.hours = 0;
+        fly.key++;
+        if (state.plan) {
+            fly.points = state.plan.path.map(function (q) { return [q[0], q[1], q[2], q[4], q[3]]; });
+            fly.start = Date.parse(state.plan.takeOff);
+            fly.kind = 'plan';
+        } else if (state.track && state.track.length > 1 && state.track[0][3] !== null && state.track[state.track.length - 1][3] !== null) {
+            var t0 = state.track[0][3];
+            fly.points = state.track.filter(function (q) { return q[3] !== null; }).map(function (q) { return [q[0], q[1], q[2] || 0, (q[3] - t0) / 3600, null]; });
+            fly.start = t0 * 1000;
+            fly.kind = 'track';
+        }
+        if (fly.points) {
+            var previous = null;
+            fly.points.forEach(function (q) {
+                if (previous !== null) { while (q[1] - previous > 180) { q[1] -= 360; } while (q[1] - previous < -180) { q[1] += 360; } }
+                previous = q[1];
+            });
+            fly.duration = fly.points[fly.points.length - 1][3];
+        }
+        var ready = !!fly.points && fly.duration > 0;
+        $('flPlay').disabled = !ready;
+        $('flTimeSlider').disabled = !ready;
+        $('flTimeSlider').value = 0;
+        fly.feature = new ol.Feature({ geometry: new ol.geom.Point([0, 0]) });
+        fly.feature.set('kind', 'aircraft');
+        if (ready) {
+            layers.planSource.addFeature(fly.feature);
+            showFly();
+        } else {
+            $('flAircraftAt').textContent = '';
+            if (window.NavGlobe) { window.NavGlobe.clearJourney('flights'); }
+        }
+    }
+
+    function flyAt(hours) {
+        var pts = fly.points;
+        var lo = 0, hi = pts.length - 1;
+        if (hours <= pts[0][3]) { hi = 1; } else if (hours >= pts[hi][3]) { lo = hi - 1; } else {
+            while (hi - lo > 1) {
+                var mid = (lo + hi) >> 1;
+                if (pts[mid][3] <= hours) { lo = mid; } else { hi = mid; }
+            }
+        }
+        var a = pts[lo], b = pts[hi];
+        var span = b[3] - a[3];
+        var f = span > 0 ? Math.max(0, Math.min(1, (hours - a[3]) / span)) : 1;
+        var lat = a[0] + (b[0] - a[0]) * f;
+        var lon = a[1] + (b[1] - a[1]) * f;
+        var moved = Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1]) > 1e-7;
+        if (moved) {
+            var la1 = a[0] * Math.PI / 180, la2 = b[0] * Math.PI / 180, dl = (b[1] - a[1]) * Math.PI / 180;
+            fly.heading = (Math.atan2(Math.sin(dl) * Math.cos(la2), Math.cos(la1) * Math.sin(la2) - Math.sin(la1) * Math.cos(la2) * Math.cos(dl)) * 180 / Math.PI + 360) % 360;
+        }
+        var nmAlong = a[4] !== null && b[4] !== null ? a[4] + (b[4] - a[4]) * f : null;
+        var gs = span > 0 && a[4] !== null ? (b[4] - a[4]) / span : null;
+        return { lat: lat, lon: lon, alt: a[2] + (b[2] - a[2]) * f, index: lo, along: nmAlong, gs: gs, moving: moved };
+    }
+
+    function showFly() {
+        if (!fly.points) { return; }
+        var at = flyAt(fly.hours);
+        fly.feature.getGeometry().setCoordinates(ol.proj.fromLonLat([at.lon, at.lat]));
+        fly.feature.set('heading', fly.heading);
+        if ($('flFollow').checked && fly.playing && !(window.NavGlobe && window.NavGlobe.isOn())) {
+            app.map.getView().setCenter(ol.proj.fromLonLat([at.lon, at.lat]));
+        }
+        var when = new Date(fly.start + fly.hours * 3600000).toISOString();
+        var box = $('flAircraftAt');
+        box.textContent = '';
+        [['Time', app.formatUtc(when)],
+            ['Position', app.formatPosition(at.lat, ((at.lon + 540) % 360) - 180)],
+            ['Altitude', Math.round(at.alt / 10) * 10 + ' ft' + (at.alt >= 5000 ? ' (FL' + String(Math.round(at.alt / 100)).padStart(3, '0') + ')' : '')],
+            ['Track', three(fly.heading) + '°T'],
+            at.gs !== null ? ['Ground speed', at.moving ? Math.round(at.gs) + ' kn' : 'on the ground or holding'] : null,
+            at.along !== null ? ['Flown / to go', fmt(at.along) + ' / ' + fmt(Math.max(0, state.plan.distanceNm - at.along)) + ' NM'] : null
+        ].forEach(function (row) {
+            if (!row) { return; }
+            box.appendChild(app.el('dt', { text: row[0] }));
+            box.appendChild(app.el('dd', { text: row[1] }));
+        });
+        var globe = window.NavGlobe;
+        if (globe && globe.isOn() && app.currentPage() === 'flights') {
+            var name = $('flName').value.trim() || (state.plan ? state.plan.departure.ident + ' – ' + state.plan.destination.ident : 'Flight');
+            globe.setJourney({ owner: 'flights', kind: 'aircraft', name: name, color: fly.kind === 'track' ? FLOWN_COLOR : CURRENT_COLOR,
+                key: 'flight-' + fly.key, points: fly.points.map(function (q) { return [q[0], q[1], q[2]]; }) });
+            globe.moveJourney({ lat: at.lat, lon: at.lon, altFt: at.alt, heading: fly.heading, index: at.index,
+                label: name + '  ' + app.formatUtc(when).slice(-5) + '  ' + Math.round(at.alt / 100) * 100 + ' ft',
+                follow: $('flFollow').checked && fly.playing });
+        }
+    }
+
+    function toggleFly() {
+        if (!fly.points) { return; }
+        if (fly.playing) { stopFly(); return; }
+        if (fly.hours >= fly.duration) { fly.hours = 0; }
+        fly.playing = true;
+        fly.last = null;
+        $('flPlay').classList.add('active');
+        $('flPlay').setAttribute('aria-label', 'Pause the flight');
+        $('flPlay').querySelector('use').setAttribute('href', '#i-pause');
+        requestAnimationFrame(flyTick);
+    }
+
+    function stopFly() {
+        fly.playing = false;
+        var button = $('flPlay');
+        if (!button) { return; }
+        button.classList.remove('active');
+        button.setAttribute('aria-label', 'Play the flight');
+        button.querySelector('use').setAttribute('href', '#i-play');
+        if (fly.points) { showFly(); }
+    }
+
+    function flyTick(time) {
+        if (!fly.playing || !fly.points) { return; }
+        if (fly.last !== null) {
+            fly.hours += (time - fly.last) / 1000 * (Number($('flRate').value) || 300) / 3600;
+        }
+        fly.last = time;
+        if (fly.hours >= fly.duration) {
+            fly.hours = fly.duration;
+            stopFly();
+        }
+        $('flTimeSlider').value = fly.duration ? Math.round(fly.hours / fly.duration * 1000) : 0;
+        showFly();
+        if (fly.playing) { requestAnimationFrame(flyTick); }
     }
 
     function planStyle(feature) {
         var kind = feature.get('kind');
+        if (kind === 'aircraft') {
+            return new ol.style.Style({ image: new ol.style.RegularShape({ points: 3, radius: 10, rotation: (feature.get('heading') || 0) * Math.PI / 180,
+                rotateWithView: true, fill: new ol.style.Fill({ color: '#ffffff' }), stroke: new ol.style.Stroke({ color: '#000', width: 2 }) }), zIndex: 10 });
+        }
         if (kind === 'path' || kind === 'track') {
             var color = kind === 'track' ? FLOWN_COLOR : CURRENT_COLOR;
             return [new ol.style.Style({ stroke: new ol.style.Stroke({ color: 'rgba(0,0,0,0.6)', width: 5 }) }),
@@ -499,7 +782,7 @@
         ].forEach(function (item) {
             summary.appendChild(app.el('div', {}, [app.el('span', { 'class': 'muted', text: item[0] }), app.el('b', { text: item[1] })]));
         });
-        ['flNotes', 'flFuel', 'flLog', 'flNotams', 'flWeather', 'flFpl'].forEach(function (id) { $(id).textContent = ''; });
+        ['flNotes', 'flFuel', 'flLog', 'flNotams', 'flWeather', 'flFpl', 'flSoon'].forEach(function (id) { $(id).textContent = ''; });
     }
 
     function save(asCopy) {
@@ -543,8 +826,9 @@
         state.track = null;
         state.dirty = false;
         fill({});
-        ['flSummary', 'flNotes', 'flFuel', 'flLog', 'flNotams', 'flWeather', 'flFpl'].forEach(function (id) { $(id).textContent = ''; });
+        ['flSummary', 'flNotes', 'flFuel', 'flLog', 'flNotams', 'flWeather', 'flFpl', 'flSoon'].forEach(function (id) { $(id).textContent = ''; });
         layers.planSource.clear(true);
+        prepareFly();
         app.setHashParam('flight', null);
         renderState();
     }
@@ -660,7 +944,145 @@
             text: new ol.style.Text({ text: feature.get('label'), offsetY: -14, font: '12px sans-serif', fill: new ol.style.Fill({ color: '#fff' }), stroke: new ol.style.Stroke({ color: '#000', width: 3 }) }) });
     }
 
+    // ---- Aerodromes and airways on the chart ----
+
+    function viewBox() {
+        var extent = app.map.getView().calculateExtent(app.map.getSize());
+        var sw = ol.proj.toLonLat([extent[0], extent[1]]);
+        var ne = ol.proj.toLonLat([extent[2], extent[3]]);
+        var west = sw[0], east = ne[0];
+        if (east - west >= 360) { west = -180; east = 180; }
+        west = ((west + 540) % 360) - 180;
+        east = ((east + 540) % 360) - 180;
+        return { west: west, south: Math.max(-90, sw[1]), east: east, north: Math.min(90, ne[1]) };
+    }
+
+    function loadAerodromes() {
+        if (!places.aerodromes.getVisible()) { return; }
+        if (places.request) { places.request.abort(); }
+        var zoom = app.map.getView().getZoom();
+        if (zoom < AERODROMES_MIN_ZOOM) { places.aerodromeSource.clear(true); return; }
+        places.request = new AbortController();
+        var box = viewBox();
+        box.small = zoom >= 8 ? 'true' : 'false';
+        app.getJson(API + 'aerodromes/map?' + new URLSearchParams(box), places.request.signal).then(function (found) {
+            places.aerodromeSource.clear(true);
+            places.aerodromeSource.addFeatures(found.map(function (a) {
+                var f = new ol.Feature({ geometry: new ol.geom.Point(ol.proj.fromLonLat([a.lon, a.lat])) });
+                f.set('aerodrome', a);
+                return f;
+            }));
+        }).catch(function (error) { if (error.name !== 'AbortError') { app.toast(error.message, 'error'); } });
+    }
+
+    function loadAirways() {
+        if (!places.airways.getVisible()) { return; }
+        if (places.airwayRequest) { places.airwayRequest.abort(); }
+        if (app.map.getView().getZoom() < AIRWAYS_MIN_ZOOM) { places.airwaySource.clear(true); return; }
+        places.airwayRequest = new AbortController();
+        app.getJson(API + 'airways/map?' + new URLSearchParams(viewBox()), places.airwayRequest.signal).then(function (segments) {
+            places.airwaySource.clear(true);
+            places.airwaySource.addFeatures(segments.map(function (s) {
+                var b = s.toLon;
+                while (b - s.fromLon > 180) { b -= 360; }
+                while (b - s.fromLon < -180) { b += 360; }
+                var f = new ol.Feature({ geometry: new ol.geom.LineString([ol.proj.fromLonLat([s.fromLon, s.fromLat]), ol.proj.fromLonLat([b, s.toLat])]) });
+                f.set('segment', s);
+                return f;
+            }));
+        }).catch(function (error) { if (error.name !== 'AbortError') { app.toast(error.message, 'error'); } });
+    }
+
+    var AERODROME_COLORS = { large_airport: '#ff5fa2', medium_airport: '#ff9fc8', small_airport: '#ffd1e6' };
+
+    function aerodromeStyle(feature, resolution) {
+        var a = feature.get('aerodrome');
+        var zoom = app.map.getView().getZoomForResolution(resolution);
+        var big = a.type === 'large_airport';
+        return new ol.style.Style({
+            image: new ol.style.Circle({ radius: big ? 5.5 : 4, fill: new ol.style.Fill({ color: AERODROME_COLORS[a.type] || '#ffe4f0' }),
+                stroke: new ol.style.Stroke({ color: '#3a0a22', width: 1.5 }) }),
+            text: zoom >= (big ? 5 : 8) ? new ol.style.Text({ text: a.icao, offsetY: -12, font: (big ? 'bold ' : '') + '11px sans-serif',
+                fill: new ol.style.Fill({ color: '#fff' }), stroke: new ol.style.Stroke({ color: '#3a0a22', width: 3 }) }) : undefined
+        });
+    }
+
+    function airwayStyle(feature, resolution) {
+        var s = feature.get('segment');
+        var zoom = app.map.getView().getZoomForResolution(resolution);
+        var high = s.level === 'H';
+        return new ol.style.Style({
+            stroke: new ol.style.Stroke({ color: high ? 'rgba(120, 200, 255, 0.75)' : 'rgba(170, 230, 170, 0.75)', width: 1.4, lineDash: s.direction === 'F' ? [6, 4] : undefined }),
+            text: zoom >= 7 ? new ol.style.Text({ text: s.airway, placement: 'line', font: '10px sans-serif',
+                fill: new ol.style.Fill({ color: '#fff' }), stroke: new ol.style.Stroke({ color: '#000', width: 3 }) }) : undefined
+        });
+    }
+
+    function setAerodromes(on) {
+        places.aerodromes.setVisible(on);
+        $('layerAerodromes').checked = on;
+        app.storedSet('navnotam.aerodromes', on ? 'on' : 'off');
+        if (on) {
+            if (app.map.getView().getZoom() < AERODROMES_MIN_ZOOM) { app.toast('Zoom in to see the aerodromes.', ''); }
+            loadAerodromes();
+        } else {
+            places.aerodromeSource.clear(true);
+        }
+    }
+
+    function setAirways(on) {
+        places.airways.setVisible(on);
+        $('layerAirways').checked = on;
+        app.storedSet('navnotam.airways', on ? 'on' : 'off');
+        if (on) {
+            if (app.map.getView().getZoom() < AIRWAYS_MIN_ZOOM) { app.toast('Zoom in to see the airways.', ''); }
+            loadAirways();
+        } else {
+            places.airwaySource.clear(true);
+        }
+    }
+
+    /** An aerodrome on the chart as the departure, a stop, the destination or the alternate. */
+    function useAerodrome(a, role) {
+        app.showPage('flights');
+        if (role === 'stop') {
+            var input = addStop({ place: a.icao });
+            if (input) { input.nextSibling.focus(); }
+        } else {
+            $({ from: 'flDep', to: 'flDest', alternate: 'flAlt' }[role]).value = a.icao;
+            changed();
+        }
+        app.toast(a.icao + ' ' + a.name + ' is the ' + ({ from: 'departure', to: 'destination', alternate: 'alternate', stop: 'next stop' }[role]) + '.', 'success');
+    }
+
     function onMapClick(event) {
+        if (!leg.open && places.aerodromes.getVisible()) {
+            var hit = null;
+            app.map.forEachFeatureAtPixel(event.pixel, function (feature) { hit = feature.get('aerodrome'); return true; },
+                { hitTolerance: 5, layerFilter: function (l) { return l === places.aerodromes; } });
+            if (hit) {
+                var a = hit;
+                window.NavPick.show(app.map, event.pixel, a.icao + ' ' + a.name, (a.iata ? a.iata + ' · ' : '') + (a.elevationFt !== null ? fmt(a.elevationFt) + ' ft · ' : '')
+                    + app.formatPosition(a.lat, a.lon), [
+                    { label: 'Fly from here', run: function () { useAerodrome(a, 'from'); } },
+                    { label: 'Stop here on the way', run: function () { useAerodrome(a, 'stop'); } },
+                    { label: 'Fly to here', run: function () { useAerodrome(a, 'to'); } },
+                    { label: 'Alternate', run: function () { useAerodrome(a, 'alternate'); } },
+                    { label: 'Shortest leg from here', run: function () { setLegPanel(true); $('legFrom').value = a.icao; leg.picking = 'to'; } }
+                ]);
+                return true;
+            }
+        }
+        if (!leg.open && places.airways.getVisible()) {
+            var segment = null;
+            app.map.forEachFeatureAtPixel(event.pixel, function (feature) { segment = feature.get('segment'); return true; },
+                { hitTolerance: 4, layerFilter: function (l) { return l === places.airways; } });
+            if (segment) {
+                app.toast('Airway ' + segment.airway + ': ' + segment.fromIdent + ' – ' + segment.toIdent
+                    + (segment.direction === 'F' ? ' (one way)' : '') + (segment.lowerFl || segment.upperFl ? ', FL' + (segment.lowerFl || 0) + ' to FL' + (segment.upperFl || '…') : ''), '');
+                return true;
+            }
+        }
         if (!leg.open) { return false; }
         var p = ol.proj.toLonLat(event.coordinate);
         var lon = ((p[0] + 540) % 360) - 180;
@@ -705,6 +1127,23 @@
         $('flTripsOnMap').addEventListener('change', function () { setTripsOnMap($('flTripsOnMap').checked); });
         $('layerFlights').addEventListener('change', function () { setTripsOnMap($('layerFlights').checked); });
         $('acForm').addEventListener('submit', addProfile);
+        $('flAddStop').addEventListener('click', function () { var input = addStop({}); if (input) { input.focus(); } });
+        $('flPlay').addEventListener('click', toggleFly);
+        $('flTimeSlider').addEventListener('input', function () {
+            if (!fly.points) { return; }
+            fly.hours = Number($('flTimeSlider').value) / 1000 * fly.duration;
+            showFly();
+        });
+        $('flFollow').addEventListener('change', function () { if (fly.points) { showFly(); } });
+        document.addEventListener('navglobe:open', function () { if (app.currentPage() === 'flights' && fly.points) { showFly(); } });
+        $('flHolds').addEventListener('change', changed);
+        $('flSoonHours').addEventListener('change', function () {
+            app.storedSet('navnotam.soonHours', $('flSoonHours').value);
+            if (state.plan) { renderSoon(state.plan); }
+        });
+        if (/^[1-5]$/.test(app.storedGet('navnotam.soonHours') || '')) { $('flSoonHours').value = app.storedGet('navnotam.soonHours'); }
+        $('layerAerodromes').addEventListener('change', function () { setAerodromes($('layerAerodromes').checked); });
+        $('layerAirways').addEventListener('change', function () { setAirways($('layerAirways').checked); });
         ['flDep', 'flDest', 'flAlt'].forEach(function (id) {
             $(id).addEventListener('input', function () { suggestPlaces($(id)); });
         });
@@ -742,12 +1181,29 @@
         layers.trips = new ol.layer.Vector({ source: layers.tripsSource, style: tripStyle, zIndex: 7, visible: false });
         layers.legSource = new ol.source.Vector();
         layers.leg = new ol.layer.Vector({ source: layers.legSource, style: legStyle, zIndex: 16, visible: false });
-        [layers.trips, layers.plan, layers.leg].forEach(function (l) { app.map.addLayer(l); });
+        places.aerodromeSource = new ol.source.Vector();
+        places.aerodromes = new ol.layer.Vector({ source: places.aerodromeSource, style: aerodromeStyle, zIndex: 18, visible: false, declutter: true });
+        places.airwaySource = new ol.source.Vector();
+        places.airways = new ol.layer.Vector({ source: places.airwaySource, style: airwayStyle, zIndex: 6, visible: false });
+        [layers.trips, layers.plan, layers.leg, places.aerodromes, places.airways].forEach(function (l) { app.map.addLayer(l); });
+        // Drawn on the 3D globe too; saved trips have their own drawing there (at their altitudes).
+        [layers.plan, layers.leg, places.aerodromes, places.airways].forEach(function (l) { l.set('globe', true); });
+        var moveTimer = null;
+        app.map.on('moveend', function () {
+            clearTimeout(moveTimer);
+            moveTimer = setTimeout(function () { loadAerodromes(); loadAirways(); }, 250);
+        });
         wire();
         app.onMapClick(onMapClick);
         app.onPageShown(function (name) {
             var on = name === 'flights';
             layers.plan.setVisible(on);
+            if (!on) {
+                stopFly();
+                if (window.NavGlobe) { window.NavGlobe.clearJourney('flights'); }
+            } else if (fly.points) {
+                showFly();
+            }
             if (on && !start.loaded) {
                 start.loaded = true;
                 loadAircraft();
@@ -755,6 +1211,8 @@
             }
         });
         if (app.storedGet('navnotam.flights') === 'on') { setTripsOnMap(true); }
+        if (app.storedGet('navnotam.aerodromes') === 'on') { setAerodromes(true); }
+        if (app.storedGet('navnotam.airways') === 'on') { setAirways(true); }
         var wanted = /^\d{1,18}$/.test(app.hashParam('flight') || '') ? app.hashParam('flight') : null;
         if (app.currentPage() === 'flights' || wanted) {
             start.loaded = true;

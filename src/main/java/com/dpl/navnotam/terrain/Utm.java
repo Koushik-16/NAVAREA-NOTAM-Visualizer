@@ -4,7 +4,7 @@ package com.dpl.navnotam.terrain;
  * Universal Transverse Mercator on the WGS 84 ellipsoid, both ways, with Krüger's series to the third order
  * (well under a millimetre inside a zone). Angles are degrees, distances metres.
  */
-final class Utm {
+public final class Utm {
 
     private static final double A = 6378137.0;
     private static final double F = 1 / 298.257223563;
@@ -27,7 +27,7 @@ final class Utm {
     }
 
     /** Latitude and longitude to {easting, northing} in the given zone. */
-    static double[] forward(double lat, double lon, int zone, boolean south) {
+    public static double[] forward(double lat, double lon, int zone, boolean south) {
         double phi = Math.toRadians(lat);
         double lambda = Math.toRadians(lon - centralMeridian(zone));
         double sinPhi = Math.sin(phi);
@@ -44,7 +44,7 @@ final class Utm {
     }
 
     /** Easting and northing in the given zone to {latitude, longitude}. */
-    static double[] inverse(double easting, double northing, int zone, boolean south) {
+    public static double[] inverse(double easting, double northing, int zone, boolean south) {
         double xi = (northing - (south ? N0_SOUTH : 0)) / (K0 * AA);
         double eta = (easting - E0) / (K0 * AA);
         double xiP = xi;

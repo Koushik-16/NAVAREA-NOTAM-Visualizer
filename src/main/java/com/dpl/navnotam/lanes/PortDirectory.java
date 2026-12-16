@@ -95,6 +95,30 @@ public class PortDirectory {
         return out.size() > max ? out.subList(0, max) : out;
     }
 
+    /** Ports inside a box, at most max of them (spread through the box when there are more). */
+    public List<Port> within(double west, double south, double east, double north, int max) {
+        List<Port> out = new ArrayList<>();
+        for (Port p : ports) {
+            if (p.lat() >= south && p.lat() <= north && lonWithin(p.lon(), west, east)) {
+                out.add(p);
+            }
+        }
+        if (out.size() <= max) {
+            return out;
+        }
+        List<Port> spread = new ArrayList<>(max);
+        double step = (double) out.size() / max;
+        for (int i = 0; i < max; i++) {
+            spread.add(out.get((int) (i * step)));
+        }
+        return spread;
+    }
+
+    /** Whether a longitude is inside a west-east span, which may cross the 180th meridian (west > east). */
+    static boolean lonWithin(double lon, double west, double east) {
+        return west <= east ? lon >= west && lon <= east : lon >= west || lon <= east;
+    }
+
     static String fold(String text) {
         return Normalizer.normalize(text, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
     }

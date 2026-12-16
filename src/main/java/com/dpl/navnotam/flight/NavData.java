@@ -243,6 +243,22 @@ public class NavData {
                 rs.getString("level"), (Integer) rs.getObject("lower_fl"), (Integer) rs.getObject("upper_fl")));
     }
 
+    /** Airway segments starting or ending inside a box (west may exceed east across the 180th meridian), at most max. */
+    public List<Segment> airwaysIn(double west, double south, double east, double north, int max) {
+        String lonTest = west <= east ? "BETWEEN :west AND :east" : "NOT BETWEEN :east AND :west";
+        // lonTest is one of two fixed strings; every value is a bound parameter.
+        String sql = "SELECT airway, from_ident, from_lat, from_lon, to_ident, to_lat, to_lon, direction, level, lower_fl, upper_fl "
+                + "FROM airway_segment "
+                + "WHERE (from_lat BETWEEN :south AND :north AND from_lon " + lonTest + ") "
+                + "OR (to_lat BETWEEN :south AND :north AND to_lon " + lonTest + ") "
+                + "LIMIT :max";
+        return jdbc.query(sql, new MapSqlParameterSource("west", west).addValue("east", east).addValue("south", south).addValue("north", north)
+                .addValue("max", max), (rs, n) -> new Segment(
+                rs.getString("airway"), rs.getString("from_ident"), rs.getDouble("from_lat"), rs.getDouble("from_lon"),
+                rs.getString("to_ident"), rs.getDouble("to_lat"), rs.getDouble("to_lon"), rs.getString("direction"),
+                rs.getString("level"), (Integer) rs.getObject("lower_fl"), (Integer) rs.getObject("upper_fl")));
+    }
+
     public boolean airwayExists(String name) {
         Boolean exists = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM airway_segment WHERE airway = :name)",
                 new MapSqlParameterSource("name", name.toUpperCase(Locale.ROOT)), Boolean.class);

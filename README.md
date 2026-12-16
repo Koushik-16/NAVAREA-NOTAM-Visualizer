@@ -133,6 +133,10 @@ Every route, however it was made, is checked against **COLREG Rule 10**: going a
 
 With a fuel use per day at a design speed, the route gives the fuel for the voyage at the planned speeds (cube law), with a rough allowance for head wind and seas from the loaded weather forecast (`weather\`). *Past voyages* shows ships' tracks stored from the AIS receiver; any of them can be taken as a new route.
 
+**Port calls and waiting.** Every waypoint has a wait in hours (0 to 720): a port call, an anchorage, waiting for a pilot or a berth. Later ETAs move on by it, the waypoint shows its arrival and departure, RTZ exports carry both (`eta` and `etd`), and CSV has `wait_h` and `etd_utc` columns. In *Plan along the shipping lanes*, port calls are listed in order with the hours in each port; *Ports* under Layers shows the world's ports (UN/LOCODE) when zoomed in, and a click on one makes it the departure, a port call or the destination. A warning near a waypoint where the ship waits is checked against the whole stay.
+
+**Starting soon.** The Routes and Flights pages list, apart, the warnings and NOTAMs that are not in force when the ship or aircraft passes but start within 1 to 5 hours (you choose) after it has gone by: a delay would put it in them.
+
 These are planning aids. The lanes come from OpenStreetMap seamarks, which are not an official chart: check the route against the official ENC and notices to mariners. The OpenStreetMap data has gaps: about 2,800 routeing measures are mapped worldwide (967 traffic lanes), and some schemes lack parts, for example the inshore traffic zone on the French side of the Dover Strait, so a route there may follow the coast without the check objecting. Crossings into or out of a scheme within 20 NM of the departure or arrival are reported as information, since leaving or reaching a port beside a scheme means crossing it.
 
 ### Flight planning
@@ -145,11 +149,22 @@ The **Flights** page plans a flight between aerodromes (ICAO or IATA code), nava
 * the NOTAMs and warnings within the corridor of the route and at the aerodromes, with when the flight passes each, whether it is in force then, and whether its vertical limits include the flight's level there;
 * the ICAO flight plan message (FPL), to copy, and the whole as an operational flight plan PDF.
 
+**Flying it, in 2D and 3D.** *Fly it* on the Flights page plays the plan (or an imported track with times): the aircraft moves along the chart with its time, position, altitude, track and ground speed. With the 3D globe open, the flight and a ship's voyage (the Routes page's playback) are played on the globe as well, at their altitudes; *Keep … in view* turns the globe to follow the vehicle while it moves.
+
+**Stops and holding.** A flight may have up to 8 stops, each with the route to it and the minutes on the ground (45 if not given). Each sector is planned on its own, with its own fuel, flight plan message and NOTAMs, and leaves after the ground time; the alternate is for the last sector, and the flight plan PDF has a page for the journey and then each sector. Holding is given as fixes and minutes (`PAXIM 15, AKTIV 10`): the time, and fuel at 80 % of the cruise flow, are added there. *Aerodromes* under Layers shows airports (and airfields when zoomed in); a click on one makes it the departure, a stop, the destination or the alternate. *Airways* shows the imported airways.
+
 Planned flights are saved, can be shared and opened again; flown tracks are imported from GPX, KML, IGC or CSV (latitude, longitude, altitude in feet, time). Trips are drawn as great-circle curves on the chart (planned dashed blue, flown orange) and at their altitudes on the 3D globe. The plane button on the map (key `L`) gives the shortest leg between two airports, navaids or positions: great-circle distance, initial and final true and magnetic courses, rhumb line and time at a given speed.
 
 **Airways and waypoints:** administrators import them under Admin, *Navigation data*: X-Plane `earth_fix.dat` and `earth_awy.dat` (1100 or 640 layout, for example from X-Plane's `Resources/default data` or a Navigraph/Aerosoft cycle you are licensed for) or an ARINC 424 file. A file over 50 MB must be sent gzipped or in a zip. An import replaces the earlier one of the same kind. AIRAC data changes every 28 days; the application does not know whether yours is current.
 
 The plans are estimates for planning and training. They do not replace the aircraft's flight manual, an approved flight planning system or an official pre-flight briefing.
+
+### Maps, shapes and 3D detail
+
+* **Tile folders** may be laid out `{z}/{x}/{y}` (QGIS, gdal2tiles, most downloaders) or `{z}/{y}/{x}` (the level/row/column order of ArcGIS REST and WMTS addresses), with rows from the top (XYZ) or bottom (TMS). The server finds which by comparing the edges of neighbouring tiles, and says so under Layers. A folder with only one or a few zoom levels (such as a downloader's single zoom) is also shown further out: up to four coarser levels are made from it. The map's area is measured over several zoom levels, so one partly downloaded level no longer clips the map; a level with many missing tiles is reported.
+* **GeoTIFF maps** (`.tif`): colour, grey or palette pictures in EPSG:4326, EPSG:3857 or UTM (WGS 84), placed by their GeoTIFF tags or a `.tfw`, are cut into tiles on the server at full detail; internal overviews are used for coarser zooms. Up to 8 GB; BigTIFF is not read. GeoTIFFs of heights belong under Admin, Terrain.
+* **Shapes over the map**: shapefiles (`.shp` with `.dbf`, `.prj` and `.cpg`, or all in one `.zip`) and `.geojson` files in the maps folder, or uploaded with *Load a new map*. Points, lines and polygons (with holes) and their attributes; coordinates in WGS 84, Web Mercator or UTM. Several can be shown at once; click an outline for the attributes. At most 300,000 shapes and 8 million points per file.
+* **3D detail**: *Detail* in the globe settings draws at the screen's real pixel density (High, the default) and with finer terrain and picture tiles (Highest needs a strong graphics card). For sharper heights along the coast, `python.bat scripts\get-dem.py cop30 60 5 98 27 --coast` downloads Copernicus 30 m tiles only where land meets the sea (117 tiles for India, Pakistan and their neighbours, about 1.8 GB, about 3 GB once converted).
 
 ### Reference data
 
@@ -537,6 +552,8 @@ All paths are relative to the context path. Filters shared by the warning endpoi
 | `GET api/ais` | Ships heard by the AIS receiver |
 | `GET api/ais/history?q=`, `GET api/ais/history/{mmsi}?from=&to=` | Ships with stored positions, and their voyages (split at gaps over 6 hours) |
 | `GET api/sealanes/info`, `GET api/sealanes?west=&south=&east=&north=&network=` | Lane data loaded, passages; schemes (and the lane network) in a box as GeoJSON |
+| `GET api/ports/map`, `GET api/aerodromes/map?small=`, `GET api/airways/map` (each with `west=&south=&east=&north=`) | Ports, aerodromes and imported airway segments in the view, for the chart layers |
+| `GET api/overlays`, `GET api/overlays/{id}` | Shapes over the map (shapefiles, GeoJSON) and one overlay's GeoJSON |
 | `GET api/ports?q=` | Ports by UN/LOCODE or name |
 | `POST api/routes/auto` | Shortest route along the lanes: `{from, to, via, avoid}`, each place `{port}` or `{lat, lon}`; returns waypoints, stores nothing |
 | `GET api/nav/search?q=`, `GET api/nav/leg?from=&to=&speedKn=` | Aerodromes, navaids and waypoints; the shortest leg between two of them or positions |

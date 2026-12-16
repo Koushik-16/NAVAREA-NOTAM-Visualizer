@@ -34,8 +34,13 @@ public class FlightController {
     private final AircraftProfiles profiles;
     private final Wmm wmm;
     private final AuditLog audit;
+    private final com.dpl.navnotam.parse.AerodromeDirectory aerodromes;
+    static final int MAX_AERODROMES_SHOWN = 1500;
+    static final int MAX_AIRWAYS_SHOWN = 4000;
 
-    public FlightController(NavData nav, FlightPlanner planner, FlightService flights, AircraftProfiles profiles, Wmm wmm, AuditLog audit) {
+    public FlightController(NavData nav, FlightPlanner planner, FlightService flights, AircraftProfiles profiles, Wmm wmm, AuditLog audit,
+                            com.dpl.navnotam.parse.AerodromeDirectory aerodromes) {
+        this.aerodromes = aerodromes;
         this.nav = nav;
         this.planner = planner;
         this.flights = flights;
@@ -45,6 +50,23 @@ public class FlightController {
     }
 
     // ---- Places and legs ----
+
+    /** Aerodromes in the view, for the aerodromes layer: large and medium only unless small is asked for. */
+    @GetMapping("/api/aerodromes/map")
+    public List<com.dpl.navnotam.parse.AerodromeDirectory.Aerodrome> aerodromesIn(@RequestParam double west, @RequestParam double south,
+                                                                                @RequestParam double east, @RequestParam double north,
+                                                                                @RequestParam(defaultValue = "false") boolean small) {
+        com.dpl.navnotam.lanes.LanesController.checkBox(west, south, east, north);
+        return aerodromes.within(west, south, east, north, small, MAX_AERODROMES_SHOWN);
+    }
+
+    /** Airway segments in the view, from the imported navigation data. */
+    @GetMapping("/api/airways/map")
+    public List<NavData.Segment> airwaysIn(@RequestParam double west, @RequestParam double south, @RequestParam double east,
+                                           @RequestParam double north) {
+        com.dpl.navnotam.lanes.LanesController.checkBox(west, south, east, north);
+        return nav.airwaysIn(west, south, east, north, MAX_AIRWAYS_SHOWN);
+    }
 
     @GetMapping("/api/nav/search")
     public List<NavData.Point> search(@RequestParam(defaultValue = "") String q) {

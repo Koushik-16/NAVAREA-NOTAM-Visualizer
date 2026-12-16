@@ -42,13 +42,17 @@ public class RouteService {
     static final double MAX_SPEED_KN = 60;
     static final double MAX_CORRIDOR_NM = 200;
     static final double MAX_TURN_RADIUS_NM = 50;
+    /** Longest wait at one waypoint: 30 days. */
+    static final double MAX_WAIT_HOURS = 720;
+    /** Warnings that start up to this long after the ship passes are listed as starting soon. */
+    public static final double SOON_HOURS = 5;
 
     /** A route as the page sends it. departure is an ISO date-time or empty; version is the one read, for updates. */
     public record RouteInput(String name, Boolean shared, String notes, String departure, Double speedKn, Double corridorNm,
                              List<WaypointInput> waypoints, Integer version, Double fuelTonnesPerDay, Double designSpeedKn) {
     }
 
-    public record WaypointInput(String name, Double lat, Double lon, String legType, Double speedKn, Double turnRadiusNm) {
+    public record WaypointInput(String name, Double lat, Double lon, String legType, Double speedKn, Double turnRadiusNm, Double waitHours) {
     }
 
     /** A checked route: what is stored, and what the warnings along it are worked out from. */
@@ -139,7 +143,11 @@ public class RouteService {
             if (!(radius >= 0 && radius <= MAX_TURN_RADIUS_NM)) {
                 throw new IllegalArgumentException(label + ": the turn radius must be 0 to " + (int) MAX_TURN_RADIUS_NM + " NM.");
             }
-            waypoints.add(new RouteGeometry.Waypoint(wpName, w.lat(), w.lon(), legType, w.speedKn(), radius));
+            double wait = w.waitHours() == null ? 0 : w.waitHours();
+            if (!(wait >= 0 && wait <= MAX_WAIT_HOURS)) {
+                throw new IllegalArgumentException(label + ": the wait must be 0 to " + (int) MAX_WAIT_HOURS + " hours.");
+            }
+            waypoints.add(new RouteGeometry.Waypoint(wpName, w.lat(), w.lon(), legType, w.speedKn(), radius, wait));
         }
         Double fuelPerDay = input.fuelTonnesPerDay();
         if (fuelPerDay != null && !(fuelPerDay > 0 && fuelPerDay <= 1000)) {
@@ -179,7 +187,7 @@ public class RouteService {
     public Map<String, Object> get(long id, String user, boolean admin) {
         Map<String, Object> route = readable(id, user, admin);
         route.put("waypoints", jdbc.query("""
-                SELECT name, lat, lon, leg_type, speed_kn, turn_radius_nm FROM route_waypoint WHERE route_id = :id ORDER BY seq
+                SELECT name, lat, lon, leg_type, speed_kn, turn_radius_nm, wait_h FROM route_waypoint WHERE route_id = :id ORDER BY seq
                 """, new MapSqlParameterSource("id", id), (rs, n) -> {
             Map<String, Object> w = new LinkedHashMap<>();
             w.put("name", rs.getString("name"));
@@ -188,6 +196,7 @@ public class RouteService {
             w.put("legType", rs.getString("leg_type"));
             w.put("speedKn", rs.getObject("speed_kn"));
             w.put("turnRadiusNm", rs.getDouble("turn_radius_nm"));
+            w.put("waitHours", rs.getDouble("wait_h"));
             return w;
         }));
         return route;
@@ -330,11 +339,11 @@ public class RouteService {
             rows[i] = new MapSqlParameterSource()
                     .addValue("route", routeId).addValue("seq", i).addValue("name", w.name())
                     .addValue("lat", w.lat()).addValue("lon", w.lon()).addValue("leg", w.legType())
-                    .addValue("speed", w.speedKn(), Types.DOUBLE).addValue("radius", w.turnRadiusNm());
+                    .addValue("speed", w.speedKn(), Types.DOUBLE).addValue("radius", w.turnRadiusNm()).addValue("wait", w.waitHours());
         }
         jdbc.batchUpdate("""
-                INSERT INTO route_waypoint (route_id, seq, name, lat, lon, leg_type, speed_kn, turn_radius_nm)
-                VALUES (:route, :seq, :name, :lat, :lon, :leg, :speed, :radius)
+                INSERT INTO route_waypoint (route_id, seq, name, lat, lon, leg_type, speed_kn, turn_radius_nm, wait_h)
+                VALUES (:route, :seq, :name, :lat, :lon, :leg, :speed, :radius, :wait)
                 """, rows);
     }
 
@@ -362,7 +371,7 @@ public class RouteService {
                 .addValue("pad", pad)
                 .addValue("metres", route.corridorNm() * 1852.0)
                 .addValue("start", start.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE)
-                .addValue("end", end.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE)
+                .addValue("end", end.plusSeconds(Math.round(SOON_HOURS * 3600)).atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE)
                 .addValue("limit", MAX_WARNINGS_ALONG + 1);
         List<Map<String, Object>> rows = jdbc.query("""
                 WITH r AS (SELECT ST_GeomFromText(:wkt, 4326) AS g),
@@ -413,20 +422,35 @@ public class RouteService {
         }
 
         // When the ship is nearest each warning, and whether the warning is in force then. The ship takes about
-        // corridor / speed hours to pass through a corridor's width, so that is the margin either side.
+        // corridor / speed hours to pass through a corridor's width, so that is the margin either side. Where the
+        // ship waits at a waypoint, it is there for the whole wait. A warning not in force then, but starting within
+        // SOON_HOURS after the ship leaves, is marked with when it starts: a delay would put the ship in it.
         for (Map<String, Object> row : rows) {
             double[] closest = (double[]) row.get("closest");
-            RouteGeometry.PathPoint nearest = nearestPathPoint(geometry.path(), closest);
+            int index = nearestPathIndex(geometry.path(), closest);
+            RouteGeometry.PathPoint nearest = geometry.path().get(index);
+            double leaveHours = nearest.hours();
+            for (int k = index + 1; k < geometry.path().size() && geometry.path().get(k).nm() - nearest.nm() < 1e-9; k++) {
+                leaveHours = geometry.path().get(k).hours();
+            }
             Instant eta = start.plusSeconds(Math.round(nearest.hours() * 3600));
+            Instant leaves = start.plusSeconds(Math.round(leaveHours * 3600));
             long marginSeconds = Math.round(Math.max(route.corridorNm(), 1) / route.speedKn() * 3600);
             Instant validFrom = (Instant) row.get("validFrom");
             Instant validTo = (Instant) row.get("validTo");
-            boolean inForce = (validFrom == null || !validFrom.isAfter(eta.plusSeconds(marginSeconds)))
+            boolean inForce = (validFrom == null || !validFrom.isAfter(leaves.plusSeconds(marginSeconds)))
                     && (Boolean.TRUE.equals(row.get("permanent")) || validTo == null || !validTo.isBefore(eta.minusSeconds(marginSeconds)));
             row.put("alongNm", nearest.nm());
             row.put("eta", eta.toString());
+            if (leaveHours > nearest.hours()) {
+                row.put("etd", leaves.toString());
+            }
             row.put("inForceAtPass", inForce);
             row.put("inside", ((double) row.get("distanceNm")) < 0.01);
+            Double startsIn = startsAfterPass(inForce, validFrom, leaves);
+            if (startsIn != null) {
+                row.put("startsInHours", startsIn);
+            }
         }
         rows.sort((a, b) -> Double.compare((double) a.get("alongNm"), (double) b.get("alongNm")));
 
@@ -494,7 +518,7 @@ public class RouteService {
                     break;
                 }
                 RouteGeometry.Waypoint to = waypoints.get(i + 1);
-                double h0 = geometry.waypoints().get(i).etaHours();
+                double h0 = geometry.waypoints().get(i).etdHours();
                 double h1 = geometry.waypoints().get(i + 1).etaHours();
                 // The ship is near this leg for its own time, plus the time to sail the margin either side.
                 double slack = Math.max(margin, 1) / route.speedKn();
@@ -514,7 +538,7 @@ public class RouteService {
                     if (next.size() + (waypoints.size() - i) >= MAX_WAYPOINTS) {
                         break;
                     }
-                    next.add(new RouteGeometry.Waypoint("Avoid " + (++added), corner[0], corner[1], from.legType(), from.speedKn(), 0));
+                    next.add(new RouteGeometry.Waypoint("Avoid " + (++added), corner[0], corner[1], from.legType(), from.speedKn(), 0, 0));
                     changed = true;
                 }
             }
@@ -535,6 +559,7 @@ public class RouteService {
             row.put("legType", w.legType());
             row.put("speedKn", w.speedKn());
             row.put("turnRadiusNm", w.turnRadiusNm());
+            row.put("waitHours", w.waitHours());
             outWaypoints.add(row);
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -624,16 +649,34 @@ public class RouteService {
 
     /** The path point nearest a position. The path is densified to a few miles, so this is close to the exact point. */
     static RouteGeometry.PathPoint nearestPathPoint(List<RouteGeometry.PathPoint> path, double[] position) {
-        RouteGeometry.PathPoint best = path.get(0);
+        return path.get(nearestPathIndex(path, position));
+    }
+
+    /** The index of the path point nearest a position: the first of them, where the ship arrives, if it waits there. */
+    static int nearestPathIndex(List<RouteGeometry.PathPoint> path, double[] position) {
+        int best = 0;
         double bestDistance = Double.MAX_VALUE;
-        for (RouteGeometry.PathPoint p : path) {
+        for (int i = 0; i < path.size(); i++) {
+            RouteGeometry.PathPoint p = path.get(i);
             double d = GeoMath.distanceNm(new double[] {p.lat(), RouteGeometry.normalized(p.lon())}, position);
             if (d < bestDistance) {
                 bestDistance = d;
-                best = p;
+                best = i;
             }
         }
         return best;
+    }
+
+    /**
+     * Hours from the moment the ship (or aircraft) leaves the place where it passes a warning to the warning's start,
+     * when the warning is not yet in force then but starts within SOON_HOURS; otherwise null.
+     */
+    public static Double startsAfterPass(boolean inForce, Instant validFrom, Instant leaves) {
+        if (inForce || validFrom == null || !validFrom.isAfter(leaves)) {
+            return null;
+        }
+        double hours = (validFrom.toEpochMilli() - leaves.toEpochMilli()) / 3_600_000.0;
+        return hours <= SOON_HOURS ? Math.round(hours * 100) / 100.0 : null;
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

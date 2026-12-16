@@ -19,7 +19,11 @@
     var $ = function (id) { return document.getElementById(id); };
 
     var lanes = { layer: null, source: null, ruleLayer: null, ruleSource: null, pastLayer: null, pastSource: null, request: null, timer: null, info: null };
+    var ports = { layer: null, source: null, request: null };
     var portTimer = null;
+    var MAX_CALLS = 20;
+    /** The ports layer shows from this zoom in; further out there would be too many to read. */
+    var PORTS_MIN_ZOOM = 5;
 
     // ---- Places: a port (UN/LOCODE) or a position ----
 
@@ -48,21 +52,42 @@
 
     function suggestPorts(input) {
         clearTimeout(portTimer);
-        var text = input.value;
-        if (input.id === 'laVia') { text = text.split(';').pop(); }
-        text = text.trim();
+        var text = input.value.trim();
         if (text.length < 2 || /\d{2}/.test(text)) { return; }
         portTimer = setTimeout(function () {
             app.getJson(API + 'ports?q=' + encodeURIComponent(text)).then(function (found) {
                 var list = $('laPorts');
                 list.textContent = '';
-                var prefix = input.id === 'laVia' ? input.value.split(';').slice(0, -1).map(function (s) { return s.trim(); }).filter(Boolean) : [];
                 found.forEach(function (p) {
-                    var label = p.locode + ' · ' + p.name + ', ' + p.country;
-                    list.appendChild(app.el('option', { value: prefix.concat([label]).join('; ') }));
+                    list.appendChild(app.el('option', { value: p.locode + ' · ' + p.name + ', ' + p.country }));
                 });
             }).catch(function () { /* suggestions are optional */ });
         }, 250);
+    }
+
+    // ---- Port calls on the way, each with the hours spent there ----
+
+    function addCall(text, hours) {
+        var box = $('laCalls');
+        if (box.children.length >= MAX_CALLS) { app.toast('At most ' + MAX_CALLS + ' port calls.', 'error'); return null; }
+        var placeInput = app.el('input', { 'class': 'input', type: 'text', list: 'laPorts', autocomplete: 'off', placeholder: 'Port or position',
+            'aria-label': 'Port call ' + (box.children.length + 1), value: text || '' });
+        var stay = app.el('input', { 'class': 'input num', type: 'number', min: '0', max: '720', step: '0.5', value: hours === undefined ? '' : String(hours),
+            placeholder: '0', 'aria-label': 'Hours in port', title: 'Hours spent there before sailing on' });
+        var row = app.el('div', { 'class': 'la-call' }, [placeInput, stay, app.el('span', { 'class': 'muted', text: 'h' }),
+            app.el('button', { type: 'button', 'class': 'icon-btn small', 'aria-label': 'Remove this port call', title: 'Remove', onclick: function () { row.remove(); } }, [app.icon('close')])]);
+        placeInput.addEventListener('input', function () { suggestPorts(placeInput); });
+        placeInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); findRoute(); } });
+        box.appendChild(row);
+        return placeInput;
+    }
+
+    function calls() {
+        return Array.prototype.map.call($('laCalls').children, function (row) {
+            var inputs = row.querySelectorAll('input');
+            var hours = Number(inputs[1].value);
+            return { text: inputs[0].value.trim(), hours: hours > 0 && hours <= 720 ? hours : 0 };
+        }).filter(function (c) { return c.text; });
     }
 
     // ---- The shortest voyage along the lanes ----
@@ -70,13 +95,14 @@
     function findRoute() {
         var button = $('laFind');
         var result = $('laResult');
-        var via = $('laVia').value.split(';').map(function (s) { return s.trim(); }).filter(Boolean);
+        var via = calls();
         button.disabled = true;
         result.textContent = 'Working out the route…';
-        Promise.all([place($('laFrom').value), place($('laTo').value)].concat(via.map(place))).then(function (places) {
+        Promise.all([place($('laFrom').value), place($('laTo').value)].concat(via.map(function (c) { return place(c.text); }))).then(function (places) {
             var avoid = Array.prototype.filter.call(document.querySelectorAll('#laPassages input'), function (c) { return c.checked; })
                 .map(function (c) { return c.value; });
-            return app.postJson(API + 'routes/auto', { from: places[0], to: places[1], via: places.slice(2), avoid: avoid });
+            var stops = places.slice(2).map(function (p, i) { return Object.assign({ waitHours: via[i].hours }, p); });
+            return app.postJson(API + 'routes/auto', { from: places[0], to: places[1], via: stops, avoid: avoid });
         }).then(function (auto) {
             var name = auto.waypoints[0].name + ' to ' + auto.waypoints[auto.waypoints.length - 1].name;
             if (!routes.setWaypoints(auto.waypoints, name)) { result.textContent = ''; return; }
@@ -94,6 +120,15 @@
         var kv = app.el('dl', { 'class': 'kv' });
         function row(k, v) { kv.appendChild(app.el('dt', { text: k })); kv.appendChild(app.el('dd', { text: v })); }
         row('Length', Math.round(auto.lengthNm).toLocaleString() + ' NM, ' + auto.waypoints.length + ' waypoints');
+        var inPort = (auto.calls || []).filter(function (c) { return c.waitHours > 0; });
+        if ((auto.calls || []).length > 2) {
+            row('Port calls', auto.calls.slice(1, -1).map(function (c) {
+                return c.name + ' (' + Math.round(c.alongNm).toLocaleString() + ' NM' + (c.waitHours > 0 ? ', ' + c.waitHours + ' h in port' : '') + ')';
+            }).join('; '));
+        }
+        if (inPort.length) {
+            row('Time in port', inPort.reduce(function (sum, c) { return sum + c.waitHours; }, 0) + ' h, counted in the ETAs');
+        }
         row('Passes through', auto.passages.length ? auto.passages.join(', ') : 'no canal or strait of note');
         row('Traffic separation', auto.schemes.length ? auto.schemes.slice(0, 12).join(', ') + (auto.schemes.length > 12 ? ' and ' + (auto.schemes.length - 12) + ' more' : '')
             : (auto.routeingMeasures ? 'none on the way' : 'no schemes installed on the server'));
@@ -239,6 +274,61 @@
         }).catch(function (error) { if (error.name !== 'AbortError') { app.toast(error.message, 'error'); } });
     }
 
+    function loadPorts() {
+        if (!ports.layer.getVisible()) { return; }
+        if (ports.request) { ports.request.abort(); }
+        if (app.map.getView().getZoom() < PORTS_MIN_ZOOM) { ports.source.clear(true); return; }
+        ports.request = new AbortController();
+        var box = viewBox();
+        app.getJson(API + 'ports/map?' + new URLSearchParams(box), ports.request.signal).then(function (found) {
+            ports.source.clear(true);
+            ports.source.addFeatures(found.map(function (p) {
+                var f = new ol.Feature({ geometry: new ol.geom.Point(ol.proj.fromLonLat([p.lon, p.lat])) });
+                f.set('port', p);
+                return f;
+            }));
+        }).catch(function (error) { if (error.name !== 'AbortError') { app.toast(error.message, 'error'); } });
+    }
+
+    function portStyle(feature, resolution) {
+        var p = feature.get('port');
+        var zoom = app.map.getView().getZoomForResolution(resolution);
+        return new ol.style.Style({
+            image: new ol.style.RegularShape({ points: 4, radius: 5, angle: Math.PI / 4, fill: new ol.style.Fill({ color: '#29c5f6' }),
+                stroke: new ol.style.Stroke({ color: '#04263a', width: 1.5 }) }),
+            text: zoom >= 7 ? new ol.style.Text({ text: p.name, offsetY: -12, font: '11px sans-serif',
+                fill: new ol.style.Fill({ color: '#fff' }), stroke: new ol.style.Stroke({ color: '#04263a', width: 3 }) }) : undefined
+        });
+    }
+
+    function setPorts(on) {
+        ports.layer.setVisible(on);
+        $('layerPorts').checked = on;
+        app.storedSet('navnotam.ports', on ? 'on' : 'off');
+        if (on) {
+            if (app.map.getView().getZoom() < PORTS_MIN_ZOOM) { app.toast('Zoom in to see the ports.', ''); }
+            loadPorts();
+        } else {
+            ports.source.clear(true);
+        }
+    }
+
+    /** A port on the chart as the departure, a port call or the destination of the voyage along the lanes. */
+    function usePort(p, role) {
+        var text = p.locode + ' · ' + p.name + ', ' + p.country;
+        app.showPage('routes');
+        $('laAuto').open = true;
+        if (role === 'from') {
+            $('laFrom').value = text;
+        } else if (role === 'to') {
+            $('laTo').value = text;
+        } else {
+            var input = addCall(text, 24);
+            if (input) { input.nextSibling.focus(); }
+        }
+        app.toast(p.name + (role === 'from' ? ' is the departure.' : role === 'to' ? ' is the destination.' : ' is a port call (24 h; change it in the list).'), 'success');
+    }
+
     function setLanes(on) {
         lanes.layer.setVisible(on);
         $('layerLanes').checked = on;
@@ -256,6 +346,19 @@
     };
 
     function onMapClick(event) {
+        if (ports.layer.getVisible()) {
+            var port = null;
+            app.map.forEachFeatureAtPixel(event.pixel, function (feature) { port = feature.get('port'); return true; },
+                { hitTolerance: 5, layerFilter: function (l) { return l === ports.layer; } });
+            if (port) {
+                window.NavPick.show(app.map, event.pixel, port.name, port.locode + ' · ' + port.country + ' · ' + app.formatPosition(port.lat, port.lon), [
+                    { label: 'Depart from here', run: function () { usePort(port, 'from'); } },
+                    { label: 'Call here on the way', run: function () { usePort(port, 'via'); } },
+                    { label: 'Arrive here', run: function () { usePort(port, 'to'); } }
+                ]);
+                return true;
+            }
+        }
         if (!lanes.layer.getVisible()) { return false; }
         var hit = null;
         app.map.forEachFeatureAtPixel(event.pixel, function (feature, layer) {
@@ -472,7 +575,9 @@
         lanes.pastLayer = new ol.layer.Vector({ source: lanes.pastSource, zIndex: 9, visible: false, style: [
             new ol.style.Style({ stroke: new ol.style.Stroke({ color: 'rgba(0,0,0,0.55)', width: 4 }) }),
             new ol.style.Style({ stroke: new ol.style.Stroke({ color: PAST_COLOR, width: 2 }) })] });
-        [lanes.layer, lanes.pastLayer, lanes.ruleLayer].forEach(function (l) { app.map.addLayer(l); });
+        ports.source = new ol.source.Vector();
+        ports.layer = new ol.layer.Vector({ source: ports.source, style: portStyle, zIndex: 17, visible: false, declutter: true });
+        [lanes.layer, lanes.pastLayer, lanes.ruleLayer, ports.layer].forEach(function (l) { l.set('globe', true); app.map.addLayer(l); });
 
         routes.onPlan(onPlan);
         app.onMapClick(onMapClick);
@@ -484,12 +589,14 @@
         });
         app.map.on('moveend', function () {
             clearTimeout(lanes.timer);
-            lanes.timer = setTimeout(loadLanes, 250);
+            lanes.timer = setTimeout(function () { loadLanes(); loadPorts(); }, 250);
         });
         $('layerLanes').addEventListener('change', function () { setLanes($('layerLanes').checked); });
         $('laShowLanes').addEventListener('change', function () { setLanes($('laShowLanes').checked); });
         $('laFind').addEventListener('click', findRoute);
-        ['laFrom', 'laTo', 'laVia'].forEach(function (id) {
+        $('layerPorts').addEventListener('change', function () { setPorts($('layerPorts').checked); });
+        $('laAddCall').addEventListener('click', function () { var input = addCall('', ''); if (input) { input.focus(); } });
+        ['laFrom', 'laTo'].forEach(function (id) {
             $(id).addEventListener('input', function () { suggestPorts($(id)); });
             $(id).addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); findRoute(); } });
         });
@@ -498,6 +605,7 @@
         $('laPastFold').addEventListener('toggle', function () { if ($('laPastFold').open && !$('laShips').childNodes.length) { findShips(); } });
         if (app.currentPage() === 'routes') { lanes.ruleLayer.setVisible(true); lanes.pastLayer.setVisible(true); loadInfo(); }
         if (app.storedGet('navnotam.lanes') === 'on') { setLanes(true); }
+        if (app.storedGet('navnotam.ports') === 'on') { setPorts(true); }
     }
 
     if (window.NavApp) { start(); } else { document.addEventListener('navapp:ready', start, { once: true }); }

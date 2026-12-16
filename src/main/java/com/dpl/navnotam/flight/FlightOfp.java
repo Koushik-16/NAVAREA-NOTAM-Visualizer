@@ -29,10 +29,70 @@ final class FlightOfp {
     private FlightOfp() {
     }
 
+    /** The flight plan; a flight with stops gets a page for the journey, then the full plan of each sector. */
     @SuppressWarnings("unchecked")
     static byte[] build(String title, Map<String, Object> plan, String author) throws IOException {
         try (PDDocument pdf = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Pages w = new Pages(pdf);
+            List<Map<String, Object>> sectors = (List<Map<String, Object>>) plan.get("sectors");
+            if (sectors == null) {
+                sector(w, title, plan, author);
+            } else {
+                journey(w, title, plan, author);
+                for (Map<String, Object> s : sectors) {
+                    w.newPage();
+                    sector(w, (title == null || title.isBlank() ? "" : title + ", ") + "sector " + s.get("sector") + " of " + sectors.size(), s, author);
+                }
+            }
+            w.space(6);
+            w.wrapped(regular(), 7, "Planning aid only. Performance figures are generic book values; winds come from the loaded forecast files; magnetic "
+                    + "variation from the World Magnetic Model. Check against the aircraft flight manual, official AIS/NOTAM briefing and MET before flight.");
+            w.finish();
+            pdf.save(out);
+            return out.toByteArray();
+        }
+    }
+
+    /** The journey of a flight with stops: each sector's times, distance and fuel, and the ground time between them. */
+    @SuppressWarnings("unchecked")
+    private static void journey(Pages w, String title, Map<String, Object> plan, String author) throws IOException {
+        List<Map<String, Object>> sectors = (List<Map<String, Object>>) plan.get("sectors");
+        Map<String, Object> dep = (Map<String, Object>) plan.get("departure");
+        Map<String, Object> dest = (Map<String, Object>) plan.get("destination");
+        AircraftProfiles.Profile ac = (AircraftProfiles.Profile) plan.get("aircraft");
+        w.text(bold(), 16, clean("Operational flight plan" + (title == null || title.isBlank() ? "" : ": " + title)));
+        w.text(regular(), 9, clean(dep.get("ident") + "  to  " + dest.get("ident") + " with " + (sectors.size() - 1) + " stop"
+                + (sectors.size() == 2 ? "" : "s") + "   Aircraft " + ac.name() + " (" + ac.typeDesignator() + "/" + ac.wake() + ")"));
+        w.text(regular(), 9, clean(String.format(Locale.ROOT, "Distance %.0f NM   Flying %s   Off block to landing %s   Prepared by %s, %s",
+                ((Number) plan.get("distanceNm")).doubleValue(), hhmm(((Number) plan.get("flightMinutes")).longValue()),
+                hhmm(((Number) plan.get("journeyMinutes")).longValue()), author, TIME.format(Instant.now()))));
+        w.space(4);
+        w.text(bold(), 11, "Sectors");
+        float[] cols = {40, 120, 110, 110, 60, 50, 70, 70, 80};
+        w.row(bold(), 8, cols, new String[] {"Sector", "From - to", "Off block", "Landing", "Dist NM", "Time", "Trip fuel", "Block fuel", "Ground after"}, true);
+        for (Map<String, Object> s : sectors) {
+            Map<String, Object> fuel = (Map<String, Object>) s.get("fuel");
+            Map<String, Object> a = (Map<String, Object>) s.get("departure");
+            Map<String, Object> b = (Map<String, Object>) s.get("destination");
+            Object ground = s.get("groundMinutesAfter");
+            w.row(regular(), 8, cols, new String[] {String.valueOf(s.get("sector")), clean(a.get("ident") + " - " + b.get("ident")),
+                    TIME.format(Instant.parse((String) s.get("offBlock"))), TIME.format(Instant.parse((String) s.get("landing"))),
+                    num(s.get("distanceNm")), hhmm(((Number) s.get("flightMinutes")).longValue()), num(fuel.get("trip")) + " " + fuel.get("unit"),
+                    num(fuel.get("block")) + " " + fuel.get("unit"), ground == null ? "" : hhmm(((Number) ground).longValue())}, false);
+        }
+        List<String> notes = (List<String>) plan.get("notes");
+        if (notes != null && !notes.isEmpty()) {
+            w.space(4);
+            w.text(bold(), 11, "Notes");
+            for (String n : notes) {
+                w.wrapped(regular(), 8.5f, "- " + n);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void sector(Pages w, String title, Map<String, Object> plan, String author) throws IOException {
+        {
             Map<String, Object> dep = (Map<String, Object>) plan.get("departure");
             Map<String, Object> dest = (Map<String, Object>) plan.get("destination");
             Map<String, Object> alt = (Map<String, Object>) plan.get("alternate");
@@ -104,8 +164,9 @@ final class FlightOfp {
                 }
                 String where = "ROUTE".equals(n.get("reason")) ? "Route " + num(n.get("alongNm")) + " NM" : str(n.get("reason")) + " " + nz(n.get("location"));
                 String limits = nz(n.get("lowerLimit")) + " - " + nz(n.get("upperLimit"));
-                String flag = Boolean.TRUE.equals(n.get("affects")) ? "" : Boolean.FALSE.equals(n.get("inForceAtPass")) ? " (not in force then)"
-                        : " (not at the flight's level)";
+                String flag = Boolean.TRUE.equals(n.get("affects")) ? "" : n.get("startsInHours") != null
+                        ? String.format(Locale.ROOT, " (starts %.1f h after)", ((Number) n.get("startsInHours")).doubleValue())
+                        : Boolean.FALSE.equals(n.get("inForceAtPass")) ? " (not in force then)" : " (not at the flight's level)";
                 w.row(regular(), 7.5f, nc, new String[] {str(n.get("identifier")), where, str(n.get("severity")), limits.equals(" - ") ? "" : limits,
                         HHMM.format(Instant.parse((String) n.get("eta"))) + flag, nz(n.get("snippet")).replaceAll("\\s+", " ")},
                         false, Boolean.TRUE.equals(n.get("affects")) ? new Color(0xC0, 0x39, 0x2B) : null);
@@ -117,12 +178,6 @@ final class FlightOfp {
             for (String line : String.valueOf(plan.get("fpl")).split("\n")) {
                 w.wrapped(mono(), 8.5f, line);
             }
-            w.space(6);
-            w.wrapped(regular(), 7, "Planning aid only. Performance figures are generic book values; winds come from the loaded forecast files; magnetic "
-                    + "variation from the World Magnetic Model. Check against the aircraft flight manual, official AIS/NOTAM briefing and MET before flight.");
-            w.finish();
-            pdf.save(out);
-            return out.toByteArray();
         }
     }
 

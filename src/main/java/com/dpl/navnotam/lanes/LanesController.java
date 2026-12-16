@@ -22,6 +22,8 @@ public class LanesController {
     static final int MAX_NETWORK_LINES = 6000;
     static final int MAX_VIA = 20;
     static final int MAX_WAYPOINTS = 450;
+    static final double MAX_WAIT_HOURS = 720;
+    static final int MAX_PORTS_SHOWN = 1500;
 
     private final SeaLanes lanes;
     private final PortDirectory ports;
@@ -68,6 +70,21 @@ public class LanesController {
         return out;
     }
 
+    /** Ports in the view, for the ports layer of the chart. */
+    @GetMapping("/api/ports/map")
+    public List<PortDirectory.Port> portsIn(@RequestParam double west, @RequestParam double south, @RequestParam double east,
+                                            @RequestParam double north) {
+        checkBox(west, south, east, north);
+        return ports.within(west, south, east, north, MAX_PORTS_SHOWN);
+    }
+
+    public static void checkBox(double west, double south, double east, double north) {
+        if (!(Double.isFinite(west) && Double.isFinite(east) && south >= -90 && north <= 90 && south <= north
+                && Math.abs(west) <= 180 && Math.abs(east) <= 180)) {
+            throw new IllegalArgumentException("The box must be west, south, east, north in degrees.");
+        }
+    }
+
     @GetMapping("/api/ports")
     public List<PortDirectory.Port> ports(@RequestParam(defaultValue = "") String q) {
         if (q.length() > 60) {
@@ -76,8 +93,8 @@ public class LanesController {
         return ports.search(q, 25);
     }
 
-    /** A place for a voyage: a port by UN/LOCODE, or a position. */
-    public record Place(String port, Double lat, Double lon, String name) {
+    /** A place for a voyage: a port by UN/LOCODE, or a position, and the hours spent there before sailing on (a port call). */
+    public record Place(String port, Double lat, Double lon, String name, Double waitHours) {
     }
 
     public record AutoInput(Place from, Place to, List<Place> via, List<String> avoid) {
@@ -108,17 +125,20 @@ public class LanesController {
         }
         List<double[]> stops = new ArrayList<>();
         List<String> names = new ArrayList<>();
-        resolve(input.from(), "Departure", stops, names);
+        List<Double> waits = new ArrayList<>();
+        resolve(input.from(), "Departure", stops, names, waits);
         for (int i = 0; i < via.size(); i++) {
-            resolve(via.get(i), "Place " + (i + 1) + " on the way", stops, names);
+            resolve(via.get(i), "Place " + (i + 1) + " on the way", stops, names, waits);
         }
-        resolve(input.to(), "Destination", stops, names);
+        resolve(input.to(), "Destination", stops, names, waits);
+        waits.set(waits.size() - 1, 0.0);
 
         for (double tolerance : new double[] {0.5, 1, 2, 4, 8}) {
             List<Map<String, Object>> waypoints = new ArrayList<>();
             Set<String> passages = new LinkedHashSet<>();
             Set<String> schemes = new LinkedHashSet<>();
             double length = 0;
+            List<Map<String, Object>> calls = new ArrayList<>();
             for (int s = 1; s < stops.size(); s++) {
                 double[] a = stops.get(s - 1);
                 double[] b = stops.get(s);
@@ -135,6 +155,17 @@ public class LanesController {
                     w.put("lat", Math.round(points.get(i)[0] * 1e5) / 1e5);
                     w.put("lon", Math.round(SeaGeo.normalized(points.get(i)[1]) * 1e5) / 1e5);
                     w.put("legType", "GC");
+                    // A port call: the stop's own waypoint carries the time spent there.
+                    int stop = first ? s - 1 : last ? s : -1;
+                    if (stop >= 0) {
+                        w.put("waitHours", waits.get(stop));
+                        w.put("call", true);
+                        Map<String, Object> call = new LinkedHashMap<>();
+                        call.put("name", names.get(stop));
+                        call.put("alongNm", Math.round((first ? length - plan.lengthNm() : length) * 10) / 10.0);
+                        call.put("waitHours", waits.get(stop));
+                        calls.add(call);
+                    }
                     waypoints.add(w);
                 }
             }
@@ -142,6 +173,7 @@ public class LanesController {
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("waypoints", waypoints);
                 out.put("lengthNm", length);
+                out.put("calls", calls);
                 out.put("passages", List.copyOf(passages));
                 out.put("schemes", List.copyOf(schemes));
                 out.put("simplifiedNm", tolerance);
@@ -152,10 +184,15 @@ public class LanesController {
         throw new IllegalArgumentException("The voyage needs more than " + MAX_WAYPOINTS + " waypoints; add places on the way and plan it in parts.");
     }
 
-    private void resolve(Place place, String label, List<double[]> stops, List<String> names) {
+    private void resolve(Place place, String label, List<double[]> stops, List<String> names, List<Double> waits) {
         if (place == null) {
             throw new IllegalArgumentException(label + " is missing.");
         }
+        double wait = place.waitHours() == null ? 0 : place.waitHours();
+        if (!(wait >= 0 && wait <= MAX_WAIT_HOURS)) {
+            throw new IllegalArgumentException(label + ": the time there must be 0 to " + (int) MAX_WAIT_HOURS + " hours.");
+        }
+        waits.add(wait);
         if (place.port() != null && !place.port().isBlank()) {
             PortDirectory.Port port = ports.find(place.port())
                     .orElseThrow(() -> new IllegalArgumentException(label + ": no port with that UN/LOCODE."));
