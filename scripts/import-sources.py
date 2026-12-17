@@ -3,7 +3,7 @@ application refuses repeats, and warnings that changed are updated.
 
     python scripts/import-sources.py pakistan china india
     python scripts/import-sources.py pakistan --base http://localhost:8095/navnotam --year 26
-    (without --base: the application on this computer, at APP_PORT from ports.ini)
+    (without --base: the application on this computer, at APP_PORT from services.ini)
 
 Storing needs an administrator account: set NAVNOTAM_USER and NAVNOTAM_PASSWORD, or answer the prompts.
 Or, on the computer that runs the application, add --inbox: the files are put into its inbox folder

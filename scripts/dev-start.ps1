@@ -1,5 +1,8 @@
-# Starts the portable PostgreSQL and GeoServer from .dev\, on the ports in ports.ini, both reachable from
-# this computer only. On first run it also creates the cluster, the navnotam role and the database.
+# Starts the portable PostgreSQL and GeoServer from .dev\, at the addresses and ports in services.ini. A service
+# whose address there is another computer's is left to that computer. With the addresses as delivered (127.0.0.1)
+# both can be reached from this computer only. On first run it also creates the cluster, the navnotam role and the database.
+#
+# On a computer that only runs the database or GeoServer for an application elsewhere, run this script alone.
 #
 # Passwords: the first run generates random passwords for the PostgreSQL superuser, the application's
 # database account, GeoServer's admin account and GeoServer's read-only database account. They are kept in
@@ -26,11 +29,11 @@ function Quote($value) { '"' + $value + '"' }
 
 . (Join-Path $PSScriptRoot 'secrets.ps1')
 
-# The ports come from ports.ini in the project folder.
-$ports = Get-NavPorts $root
-$pgPort = $ports.POSTGRES_PORT
-$gsPort = $ports.GEOSERVER_PORT
-$gsUrl = "http://127.0.0.1:$gsPort/geoserver"
+# The addresses and ports come from services.ini in the project folder.
+$services = Get-NavServices $root
+$pgPort = $services.POSTGRES_PORT
+$gsPort = $services.GEOSERVER_PORT
+$gsUrl = "http://$($services.GeoserverClient):$gsPort/geoserver"
 
 # ---- Secrets ----
 $secrets = Read-NavSecrets $root
@@ -47,6 +50,8 @@ if (-not $secrets) {
     $secretsFile = Save-NavSecrets $root $secrets
     if (Test-Path (Join-Path $pgData 'PG_VERSION')) {
         $recover = $true
+        # If this start is interrupted, the next one finishes giving out the new passwords.
+        New-Item -ItemType File -Force $rekeyMarker | Out-Null
         Write-Host 'This copy has its database but no passwords on this computer (it was copied or moved here).'
         Write-Host "New passwords are being set, and kept in $secretsFile"
     } else {
@@ -57,6 +62,7 @@ if (-not $secrets) {
 $env:PGPASSWORD = $secrets.postgres
 
 # ---- PostgreSQL ----
+if ($services.PostgresHere) {
 # An upgrade of the programs that stopped half-way (for example a download that broke off) can leave PostgreSQL
 # without PostGIS, and the database is unusable without it. Say so plainly rather than start a broken service.
 if (-not (Test-Path (Join-Path $dev 'pgsql\share\extension\postgis.control'))) {
@@ -69,15 +75,30 @@ if (-not (Test-Path (Join-Path $pgData 'PG_VERSION'))) {
     Add-Content (Join-Path $pgData 'postgresql.conf') "`nlisten_addresses = 'localhost'`nport = $pgPort`npassword_encryption = 'scram-sha-256'`n" -Encoding ascii
 }
 
-# The port in ports.ini. PostgreSQL reads its port when it starts, so a running server on another port is stopped
-# here and started again below.
+# The port and address in services.ini. PostgreSQL reads them when it starts, so a running server with others is
+# stopped here and started again below.
 $pgConf = Join-Path $pgData 'postgresql.conf'
 $confLines = Get-Content $pgConf
 $portLines = @($confLines | Where-Object { $_ -match '^\s*port\s*=\s*(\d+)' })
 $configuredPort = if ($portLines) { [int]([regex]::Match($portLines[-1], '\d+').Value) } else { 5432 }
-if ($configuredPort -ne $pgPort) {
-    Write-Host "Moving PostgreSQL from port $configuredPort to $pgPort (ports.ini)"
-    $confLines = @($confLines | Where-Object { $_ -notmatch '^\s*port\s*=' }) + "port = $pgPort"
+$listen = if ($services.PostgresLoopback) { 'localhost' } elseif ($services.POSTGRES_HOST -in '0.0.0.0', '::') { '*' } else { "localhost,$($services.POSTGRES_HOST)" }
+# How many people are served decides how many connections and how much memory PostgreSQL may use.
+$tuning = @{
+    SMALL  = [ordered]@{ max_connections = 40; shared_buffers = "'96MB'"; work_mem = "'4MB'"; effective_cache_size = "'512MB'" }
+    NORMAL = [ordered]@{ max_connections = 100; shared_buffers = "'256MB'"; work_mem = "'8MB'"; effective_cache_size = "'2GB'" }
+    LARGE  = [ordered]@{ max_connections = 200; shared_buffers = "'1GB'"; work_mem = "'16MB'"; effective_cache_size = "'8GB'" }
+}[$services.Size]
+$wanted = [ordered]@{ listen_addresses = "'$listen'"; port = "$pgPort" }
+foreach ($key in $tuning.Keys) { $wanted[$key] = "$($tuning[$key])" }
+$different = @($wanted.Keys | Where-Object {
+    $key = $_
+    $last = $confLines | Where-Object { $_ -match "^\s*$key\s*=" } | Select-Object -Last 1
+    -not $last -or ($last -replace '^[^=]*=\s*', '' -replace '\s*#.*$', '').Trim() -ne $wanted[$key]
+})
+if ($different) {
+    if ($configuredPort -ne $pgPort) { Write-Host "Moving PostgreSQL from port $configuredPort to $pgPort (services.ini)" }
+    $confLines = @($confLines | Where-Object { $line = $_; -not ($wanted.Keys | Where-Object { $line -match "^\s*$_\s*=" }) })
+    $confLines += $wanted.Keys | ForEach-Object { "$_ = $($wanted[$_])" }
     $confLines | Set-Content $pgConf -Encoding ascii
     & (Join-Path $pgBin 'pg_ctl.exe') -D $pgData status *> $null
     if ($LASTEXITCODE -eq 0) { & (Join-Path $pgBin 'pg_ctl.exe') -D $pgData stop -m fast | Out-Null }
@@ -90,7 +111,11 @@ if ($recover) {
     $sql = "ALTER ROLE postgres PASSWORD '$($secrets.postgres)';`n" +
         'DO $do$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ''navnotam'') THEN ' +
         "EXECUTE 'ALTER ROLE navnotam PASSWORD ''$($secrets.navnotam)'''; END IF; END " + '$do$;' + "`n"
-    $output = $sql | & (Join-Path $pgBin 'postgres.exe') --single -D $pgData -c password_encryption=scram-sha-256 postgres 2>&1
+    # After a computer was switched off without stopping it, PostgreSQL first tells how it recovers. Windows PowerShell
+    # would take those lines for an error and stop here.
+    $ErrorActionPreference = 'Continue'
+    $output = $sql | & (Join-Path $pgBin 'postgres.exe') --single -D $pgData -c password_encryption=scram-sha-256 postgres 2>&1 | ForEach-Object { "$_" }
+    $ErrorActionPreference = 'Stop'
     if ($LASTEXITCODE -ne 0 -or (($output | Out-String) -match 'ERROR')) {
         throw "Could not set new PostgreSQL passwords. Start this without 'Run as administrator'. $($output | Out-String)"
     }
@@ -131,6 +156,18 @@ if (Select-String -Path $hba -Pattern '^\s*(local|host)\s.*\strust\s*$' -Quiet) 
     Restrict-ToMe $hba
 }
 
+# Other computers on the same network may sign in to this one database, with a password, only when services.ini gives
+# PostgreSQL a network address. Never as the superuser.
+$networkRule = '# navnotam: from services.ini'
+$hbaLines = @(Get-Content $hba)
+$withoutRule = @($hbaLines | Where-Object { $_ -notlike "*$networkRule" })
+$wantedLines = if ($services.PostgresLoopback) { $withoutRule } else { $withoutRule + "host $($services.POSTGRES_DATABASE) navnotam,navnotam_gis samenet scram-sha-256 $networkRule" }
+if (($hbaLines -join "`n") -ne ($wantedLines -join "`n")) {
+    $wantedLines | Set-Content $hba -Encoding ascii
+    & (Join-Path $pgBin 'pg_ctl.exe') -D $pgData reload | Out-Null
+    Restrict-ToMe $hba
+}
+
 # GeoServer's own database account: it can sign in and read, and nothing more. The application grants it the one
 # view GeoServer publishes. Only this account and the application's own may connect to the database at all.
 if (-not $secrets.gis) {
@@ -144,28 +181,40 @@ $roleSql = 'DO $do$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 
     'REVOKE ALL ON DATABASE navnotam FROM PUBLIC; GRANT CONNECT ON DATABASE navnotam TO navnotam, navnotam_gis;'
 & $psql -h localhost -p $pgPort -U postgres -d navnotam -v ON_ERROR_STOP=1 -c $roleSql | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Could not set up GeoServer's read-only database account." }
+Write-Host "PostgreSQL is ready (port $pgPort)."
+} else {
+    Write-Host "Using the database at $($services.POSTGRES_HOST):$pgPort (services.ini)"
+}
+
+if (-not $services.GeoserverHere) {
+    if ($services.UseGeoserver) { Write-Host "Using the GeoServer at $($services.GEOSERVER_HOST):$gsPort (services.ini)" } else { Write-Host 'GeoServer is switched off (services.ini).' }
+    if ((Test-Path $rekeyMarker) -and $services.PostgresHere) {
+        Remove-Item $rekeyMarker -Force
+        Write-Host 'The database passwords have been changed.'
+    }
+    return
+}
 
 # ---- GeoServer ----
-# Listen on this computer only. The application is GeoServer's only client.
+# As delivered it listens on this computer only: the application is GeoServer's only client.
 $startIni = Join-Path $gs 'start.ini'
-if (-not (Select-String -Path $startIni -Pattern '^jetty\.http\.host=127\.0\.0\.1' -Quiet)) {
-    (Get-Content $startIni) -replace '^#?\s*jetty\.http\.host=.*', 'jetty.http.host=127.0.0.1' | Set-Content $startIni -Encoding ascii
-    if (-not (Select-String -Path $startIni -Pattern '^jetty\.http\.host=127\.0\.0\.1' -Quiet)) {
-        Add-Content $startIni "`njetty.http.host=127.0.0.1" -Encoding ascii
-    }
-    # A copy already running may be listening on every network address, so it is restarted.
+$gsHost = if ($services.GeoserverLoopback) { '127.0.0.1' } else { $services.GEOSERVER_HOST }
+if (-not (Select-String -Path $startIni -Pattern ('^jetty\.http\.host=' + [regex]::Escape($gsHost) + '\s*$') -Quiet)) {
+    $iniLines = @((Get-Content $startIni) | Where-Object { $_ -notmatch '^#?\s*jetty\.http\.host=' }) + "jetty.http.host=$gsHost"
+    $iniLines | Set-Content $startIni -Encoding ascii
+    # A copy already running may be listening on another address, so it is restarted.
     Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" |
-        Where-Object { $_.CommandLine -like '*geoserver*start.jar*' } |
+        Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf((Join-Path $gs 'start.jar'), [StringComparison]::OrdinalIgnoreCase) -ge 0 } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -Confirm:$false }
     Start-Sleep -Seconds 2
 }
-# The port in ports.ini. A GeoServer running on another port is restarted on the new one.
+# The port in services.ini. A GeoServer running on another port is restarted on the new one.
 if (-not (Select-String -Path $startIni -Pattern "^jetty\.http\.port=$gsPort\s*$" -Quiet)) {
-    Write-Host "Moving GeoServer to port $gsPort (ports.ini)"
+    Write-Host "Moving GeoServer to port $gsPort (services.ini)"
     $iniLines = @((Get-Content $startIni) | Where-Object { $_ -notmatch '^\s*jetty\.http\.port=' }) + "jetty.http.port=$gsPort"
     $iniLines | Set-Content $startIni -Encoding ascii
     Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" |
-        Where-Object { $_.CommandLine -like '*geoserver*start.jar*' } |
+        Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf((Join-Path $gs 'start.jar'), [StringComparison]::OrdinalIgnoreCase) -ge 0 } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -Confirm:$false }
     Start-Sleep -Seconds 2
 }
@@ -177,7 +226,7 @@ $gsUsers = Join-Path $gs 'data_dir\security\usergroup\default\users.xml'
 $gsRekey = (Test-Path $gsUsers) -and ((Get-Content $gsUsers -Raw) -match 'password="plain:')
 if ($recover -and (Test-Path $gsUsers)) {
     Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" |
-        Where-Object { $_.CommandLine -like '*geoserver*start.jar*' } |
+        Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf((Join-Path $gs 'start.jar'), [StringComparison]::OrdinalIgnoreCase) -ge 0 } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -Confirm:$false }
     Start-Sleep -Seconds 2
     [xml]$users = Get-Content $gsUsers -Raw
@@ -202,7 +251,7 @@ if (-not $geoserverUp) {
     $env:GEOSERVER_DATA_DIR = Join-Path $gs 'data_dir'
     $java = Join-Path $env:JAVA_HOME 'bin\java.exe'
     $javaArgs = @(
-        '-Xms256m', '-Xmx1g', (Quote ('-DGEOSERVER_DATA_DIR=' + $env:GEOSERVER_DATA_DIR)), (Quote ('-Djetty.base=' + $gs)), (Quote ('-Djetty.home=' + $gs)),
+        '-Xms256m', "-Xmx$($services.GeoserverMemory)", (Quote ('-DGEOSERVER_DATA_DIR=' + $env:GEOSERVER_DATA_DIR)), (Quote ('-Djetty.base=' + $gs)), (Quote ('-Djetty.home=' + $gs)),
         '--add-exports=java.desktop/sun.awt.image=ALL-UNNAMED', '--add-opens=java.base/java.lang=ALL-UNNAMED',
         '--add-opens=java.base/java.util=ALL-UNNAMED', '--add-opens=java.base/java.lang.reflect=ALL-UNNAMED',
         '--add-opens=java.base/java.text=ALL-UNNAMED', '--add-opens=java.desktop/java.awt.font=ALL-UNNAMED',

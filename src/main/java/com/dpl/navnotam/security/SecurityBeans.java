@@ -96,7 +96,7 @@ public class SecurityBeans {
                 throw new IllegalStateException("Refusing to listen on " + (address == null ? "all network addresses" : address.getHostAddress())
                         + " without HTTPS, because passwords would cross the network unencrypted. Set up HTTPS (SERVER_SSL_*), put the"
                         + " application behind an HTTPS proxy (SERVER_FORWARD_HEADERS_STRATEGY=native), or listen on this computer only"
-                        + " (SERVER_ADDRESS=127.0.0.1). ALLOW_INSECURE_HTTP=true overrides this check.");
+                        + " (SERVER_ADDRESS=127.0.0.1). In services.ini: APP_HTTPS_CERT, APP_BEHIND_PROXY=yes, or APP_HOST=127.0.0.1; APP_ALLOW_HTTP=yes overrides this check.");
             }
         };
     }

@@ -646,7 +646,7 @@
                 <label class="stack">Warning opacity
                     <input id="opacity" type="range" min="0.1" max="1" step="0.05" value="1">
                 </label>
-                <label class="toggle-row" title="Ships from an AIS receiver connected to the server (ports.ini AIS_UDP_PORT or devices.ini AIS_TCP)"><input type="checkbox" id="layerAis"> AIS ships <span class="muted" id="aisState"></span></label>
+                <label class="toggle-row" title="Ships from an AIS receiver connected to the server (services.ini: AIS_UDP_PORT or AIS_TCP)"><input type="checkbox" id="layerAis"> AIS ships <span class="muted" id="aisState"></span></label>
                 <label class="toggle-row" title="IMO traffic separation schemes and other routeing measures (OpenStreetMap), and the shipping-lane network when zoomed in"><input type="checkbox" id="layerLanes"> Shipping lanes and traffic separation</label>
                 <label class="toggle-row" title="Your planned and flown flights, and those shared with you, as great-circle curves"><input type="checkbox" id="layerFlights"> Flights (planned and flown)</label>
                 <label class="toggle-row" title="The world's ports (UN/LOCODE). Click one to sail from, call at or sail to it."><input type="checkbox" id="layerPorts"> Ports</label>
@@ -668,6 +668,7 @@
                     </label>
                     <label class="stack" title="Sharper drawing and finer terrain and picture tiles, at the cost of more work for the graphics card">Detail
                         <select class="input" id="globeDetail">
+                            <option value="low">Low (for slow computers)</option>
                             <option value="normal">Normal</option>
                             <option value="high" selected>High (sharp on high-resolution screens)</option>
                             <option value="highest">Highest (needs a strong graphics card)</option>
@@ -677,6 +678,7 @@
                         <input id="globeExaggeration" type="range" min="1" max="20" step="1" value="1">
                     </label>
                     <label class="toggle-row"><input type="checkbox" id="globeVolumes" checked> NOTAM airspace as 3D volumes</label>
+                    <label class="toggle-row"><input type="checkbox" id="globeStructures" checked> Ports and airports as 3D objects (when close)</label>
                     <label class="toggle-row"><input type="checkbox" id="globeLight"> Daylight from the sun</label>
                     <p class="muted" id="globeTerrainText"></p>
                 </div>
@@ -814,7 +816,7 @@
         <h3>Flights</h3>
         <p>The Flights page plans a flight between aerodromes (ICAO or IATA), navaids or positions, along an ICAO item 15 route (DCT, waypoints, positions such as 2830N07712E, and airways once an administrator has imported a navigation database). It gives the climb, cruise and descent, a navigation log with true and magnetic courses and headings (World Magnetic Model), winds and temperatures aloft from the loaded forecast, ground speeds and times, the fuel (taxi, trip, contingency, alternate, final reserve, extra), the NOTAMs and warnings at the flight's levels when it passes them, and the ICAO flight plan message. Flight plan PDF prints all of this. Planned flights are saved and can be shared; flown tracks (GPX, KML, IGC, CSV) can be imported. Trips are drawn as great-circle curves on the chart and at their altitudes on the 3D globe. The figures are for planning: check them against the aircraft's flight manual and official briefing.</p>
         <h3>Journeys on the 3D globe</h3>
-        <p>With the globe open, playing a voyage (Routes page, Voyage) or a flight (Flights page, Fly it) moves the ship or aircraft on the globe too: the whole path faint, the part travelled bright, the aircraft at its planned altitude as it climbs and descends. With Keep the ship (or aircraft) in view, the globe turns to follow it while it moves; pause to look around freely.</p>
+        <p>With the globe open, playing a voyage (Routes page, Voyage) or a flight (Flights page, Fly it) moves the ship or aircraft on the globe too: the whole path faint, the part travelled bright, the aircraft at its planned altitude as it climbs and descends. With Keep the ship (or aircraft) in view, the view rides along beside it; the mouse wheel and dragging still work meanwhile, to come closer or look from another side. Come close to see it as a 3D model. Ports and airports appear as 3D objects too when the view is closer than about 350 km (Layers, 3D globe).</p>
         <h3>Stops and holding</h3>
         <p>A flight can stop on the way: add stops with the route to each and the minutes on the ground. Each sector gets its own fuel, flight plan and NOTAMs; the next leaves after the ground time. Holding (fix and minutes, such as PAXIM 15) adds the time and holding fuel at that fix. Layers &gt; Aerodromes lets you click an aerodrome to fly from, stop at, fly to or use as the alternate; Layers &gt; Airways draws imported airways.</p>
         <h3>Shortest leg</h3>
@@ -875,6 +877,8 @@
 <script src="vendor/ol/ol.js"></script>
 <script src="js/vector-basemap.js"></script>
 <script src="js/app.js"></script>
+<script src="js/icons.js"></script>
+<script src="js/drawmode.js"></script>
 <script src="js/routes.js"></script>
 <script src="js/pickmenu.js"></script>
 <script src="js/overlays.js"></script>

@@ -14,9 +14,9 @@ from pathlib import Path
 
 
 def default_base():
-    """The application on this computer, at APP_PORT from ports.ini in the project folder."""
+    """The application on this computer, at APP_PORT from services.ini in the project folder."""
     port = 8095
-    ini = Path(__file__).resolve().parent.parent / "ports.ini"
+    ini = Path(__file__).resolve().parent.parent / "services.ini"
     try:
         for line in ini.read_text(encoding="utf-8").splitlines():
             key, _, value = line.partition("=")

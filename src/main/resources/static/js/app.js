@@ -48,6 +48,8 @@
     }
 
     function toast(message, kind) {
+        // The same message is not shown twice at once.
+        if (Array.prototype.some.call($('toasts').children, function (n) { return n.textContent === message; })) { return; }
         var node = el('div', { 'class': 'toast ' + (kind || ''), text: message });
         $('toasts').appendChild(node);
         setTimeout(function () { node.remove(); }, kind === 'error' ? 8000 : 3500);
@@ -930,7 +932,12 @@
         toast('The graphics card stopped responding, so the map switched to ordinary drawing. Reload the page to try the card again.', 'error');
         renderLayerMode(false);
         refreshWarningLayer();
+        drawModeHooks.forEach(function (hook) { hook(); });
     }
+
+    var drawModeHooks = [];
+    /** 'gpu', 'server' (GeoServer) or 'browser': how everything on the chart is drawn at the moment. */
+    function drawMode() { return state.gpu ? 'gpu' : state.wms && serverLayer ? 'server' : 'browser'; }
 
     /** GeoServer failed, so the warnings are drawn in the browser from here on. */
     function dropGeoServer() {
@@ -946,6 +953,7 @@
         toast('GeoServer is not answering, so warnings are now drawn directly in the browser.', 'error');
         renderLayerMode(false);
         refreshWarningLayer();
+        drawModeHooks.forEach(function (hook) { hook(); });
     }
 
     function wrapLon(lon) {
@@ -1522,6 +1530,33 @@
     function fitExtent(extent) {
         var isPoint = ol.extent.getWidth(extent) === 0 && ol.extent.getHeight(extent) === 0;
         map.getView().fit(extent, { padding: fitPadding(), maxZoom: isPoint ? 9 : 11, duration: 350 });
+    }
+
+    /**
+     * Follows something that moves. On the graphics card the chart moves with it. Otherwise the chart stays still until it
+     * nears the edge and then glides on: redrawing the whole chart, or asking GeoServer for a new picture, for every
+     * step would be far too slow.
+     */
+    function keepInView(coordinate) {
+        var view = map.getView();
+        if (drawMode() === 'gpu') { view.setCenter(coordinate); return; }
+        var size = map.getSize();
+        var pixel = map.getPixelFromCoordinate(coordinate);
+        if (view.getAnimating() || !size) { return; }
+        var edge = 0.22;
+        if (pixel && pixel[0] > size[0] * edge && pixel[0] < size[0] * (1 - edge) && pixel[1] > size[1] * edge && pixel[1] < size[1] * (1 - edge)) { return; }
+        view.animate({ center: coordinate, duration: 500 });
+    }
+
+    /** Before something is played: a journey that is tiny on the chart, or out of sight, is brought into view. */
+    function bringIntoView(extent) {
+        var size = map.getSize();
+        if (!size || ol.extent.isEmpty(extent)) { return; }
+        var view = map.getView();
+        var share = Math.max(ol.extent.getWidth(extent) / size[0], ol.extent.getHeight(extent) / size[1]) / view.getResolution();
+        if (share > 0.25 && ol.extent.intersects(extent, view.calculateExtent(size))) { return; }
+        view.cancelAnimations();
+        view.fit(extent, { padding: fitPadding(), maxZoom: 11 });
     }
 
     function fitResults() {
@@ -2173,6 +2208,7 @@
             el('summary', {}, [el('b', { text: name }), el('span', { text: ': ' + description })]),
             el('div', { 'class': 'vertices', text: vertices.map(function (v) { return formatPosition(v[0], v[1]); }).join('\n') })
         ]);
+        if (area.note) { block.insertBefore(el('p', { 'class': 'notice-inline', text: area.note }), block.lastChild); }
         if (area.areaKm2) { block.querySelector('summary').appendChild(el('span', { 'class': 'area-size', text: 'Area ' + formatArea(area.areaKm2) })); }
         block.open = open;
         var on = el('input', { type: 'checkbox', title: 'Show this area on the map', 'aria-label': 'Show ' + name + ' on the map',
@@ -3267,7 +3303,11 @@
             timeAt: function () { return state.at; },
             maps: function () { return state.maps.slice(); },
             activeMap: function () { return state.maps.filter(function (m) { return m.id === state.activeMapId; })[0] || null; },
-            refreshWarnings: applyFilters
+            refreshWarnings: applyFilters,
+            drawMode: drawMode,
+            onDrawModeChanged: function (hook) { drawModeHooks.push(hook); },
+            keepInView: keepInView,
+            bringIntoView: bringIntoView
         };
         document.dispatchEvent(new CustomEvent('navapp:ready'));
     }

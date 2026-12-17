@@ -45,25 +45,24 @@ if [ -z "$JAVA_MAJOR" ] || [ "$JAVA_MAJOR" -lt 17 ]; then
     echo "Java 17 or newer is needed (found ${JAVA_MAJOR:-none}). Set JAVA_HOME." >&2
     exit 1
 fi
-# The application's port: SERVER_PORT if set, else APP_PORT from ports.ini in this folder.
-if [ -z "${SERVER_PORT:-}" ] && [ -f "$ROOT/ports.ini" ]; then
-    SERVER_PORT="$(sed -n 's/^[[:space:]]*APP_PORT[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$ROOT/ports.ini" | tail -1)"
-    [ -n "$SERVER_PORT" ] && export SERVER_PORT
-fi
-PORT="${SERVER_PORT:-8095}"
-URL="http://localhost:$PORT${CONTEXT_PATH:-/navnotam}/"
+# Addresses and ports come from services.ini, which the application reads itself (an environment variable wins).
+. "$ROOT/scripts/services.sh"
+nav_services "$APP_HOME/services.ini"
+PORT="${SERVER_PORT:-$APP_PORT}"
+URL="$APP_SCHEME://localhost:$PORT${CONTEXT_PATH:-/navnotam}/"
 
 cd "$ROOT"
 restarts=0
 child=0
 trap 'if [ "$child" -ne 0 ]; then kill "$child" 2>/dev/null; wait "$child" 2>/dev/null; fi; exit 0' INT TERM
 while :; do
-    "$JAVA" -Xms256m -Xmx${JAVA_MAX_HEAP:-1g} -jar "$WAR" &
+    # shellcheck disable=SC2086  # several options in one variable
+    "$JAVA" -Xms128m -Xmx${JAVA_MAX_HEAP:-$APP_MEMORY} $JAVA_TUNING -jar "$WAR" &
     child=$!
     # Say where it is once it answers, or that it is still waiting for the database.
     i=0
     while [ $i -lt 60 ] && kill -0 "$child" 2>/dev/null; do
-        if command -v curl >/dev/null 2>&1 && curl -fs "${URL}api/health" >/dev/null 2>&1; then
+        if command -v curl >/dev/null 2>&1 && curl -fsk "${URL}api/health" >/dev/null 2>&1; then
             echo "Running at $URL  (Ctrl+C to stop)"
             break
         fi

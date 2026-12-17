@@ -64,17 +64,19 @@ powershell -ExecutionPolicy Bypass -File start.ps1
 
 `start.ps1` starts PostgreSQL and GeoServer, starts the application and opens <http://localhost:8095/navnotam/>. Press Ctrl+C to stop the application. `scripts\dev-stop.ps1` also stops PostgreSQL and GeoServer, and your data is kept in `.dev\pgdata`.
 
+**Addresses and ports** of every service (application, PostgreSQL, GeoServer, receivers) are in one file, `services.ini`, for Windows and Linux alike. To run it for a network of people, see [DEPLOY.md](DEPLOY.md).
+
 **First sign-in.** On its first start the application creates the administrator account `admin` with a one-time password. `start.ps1` shows it in its window, and it is also in `%USERPROFILE%\.navnotam\initial-admin-password.txt`, readable only by your Windows account. Sign in with it and choose your own password; the file is then deleted.
 
 ## Offline feeds, 3D globe and weather
 
-These need no network. Their settings are in `devices.ini` next to `ports.ini`; change a value and restart.
+These need no network. Their settings are in `devices.ini`, and network addresses and ports in `services.ini`; change a value and restart.
 
 | Feature | How to use it |
 |---|---|
 | Inbox folder | Copy warning files (any accepted type) into `inbox\`. Every 15 seconds, files that have stopped changing are read and stored, then moved to `inbox\done\<date>\`, or to `inbox\failed\<date>\` with a `.reason.txt`. |
-| NAVTEX receiver | `NAVTEX_SERIAL_PORT=COM3` and `NAVTEX_BAUD`, or `NAVTEX_TCP=host:port`. Each `ZCZC … NNNN` message is stored as it arrives. `NAVTEX_SUBJECTS` (default `ABCDL`) chooses which subject letters are kept, so forecasts and "no message" broadcasts are not stored. |
-| AIS receiver | `AIS_TCP=host:port` in `devices.ini`, or `AIS_UDP_PORT` in `ports.ini` (this one listens on the network). Ships appear under Layers, AIS ships; one inside a warning area in force is drawn in red. Positions are kept for `AIS_KEEP_DAYS` (30; 0 keeps none, at most one a minute per ship) for past voyages on the Routes page. |
+| NAVTEX receiver | `NAVTEX_SERIAL_PORT=COM3` and `NAVTEX_BAUD`, or `NAVTEX_TCP=host:port` in `services.ini`. Each `ZCZC … NNNN` message is stored as it arrives. `NAVTEX_SUBJECTS` (default `ABCDL`) chooses which subject letters are kept, so forecasts and "no message" broadcasts are not stored. |
+| AIS receiver | `AIS_TCP=host:port` or `AIS_UDP_PORT` in `services.ini` (the second listens on the network). Ships appear under Layers, AIS ships; one inside a warning area in force is drawn in red. Positions are kept for `AIS_KEEP_DAYS` (30; 0 keeps none, at most one a minute per ship) for past voyages on the Routes page. |
 | OCR | Scanned PDFs and pictures are read with Tesseract. The English language data is `.dev\tessdata\eng.traineddata` (`scripts\dev-setup.ps1` downloads it). |
 | Weather | Copy GRIB2 files into `weather\`: GFS, ECMWF open data or WAVEWATCH III, with 10 m wind, gusts, sea-level pressure, 2 m temperature, wave height, period and direction. They appear under Layers, Weather. Download them on a computer with a network, for example from NOAA NOMADS (`filter_gfs_0p25.pl`, `filter_gfswave.pl`) for your area. |
 | 3D globe | The globe button on the map. Terrain is `maps\terrain\*.dem` with its `.json`, finest first: see *Terrain for the 3D globe* below. The picture draped over it is a raster `.mbtiles` map, or the built-in Natural Earth picture. |
@@ -118,6 +120,8 @@ python.bat scripts\get-dem.py cop30 60 5 98 37 --list    count tiles and size on
 On a computer without the internet, run it elsewhere with `--to D:\dem` and copy that folder's files into `maps\terrain\import\`. `scripts\get-terrain.py` remakes the ETOPO1 grids.
 
 **Licences.** ETOPO1 and ETOPO 2022: NOAA National Centers for Environmental Information, public domain. Copernicus DEM: © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. It is free to use, also commercially, with that notice; the globe shows it in its credits, taken from the `credit` of each grid in use.
+
+**Who does the work.** The server prepares the 3D scene once and everybody shares it: warning areas cut into triangles lying on the terrain, the movement of each voyage and flight (position, course, climb and bank), terrain tiles, and the models of ship, aircraft, port and airport (`scripts\make-models.py` makes them). The browser's graphics chip only draws the result. *Ports and airports as 3D objects* appear when the view is closer than about 350 km. On slow computers *Detail* is set to Low by itself.
 
 **What the 3D globe needs.** A browser with WebGL 2: Chrome or Edge 100 or newer. Any graphics card from the last ten years works, including those built into the processor (Intel UHD/Iris, AMD Radeon graphics). A separate card (NVIDIA GeForce or AMD Radeon with 2 GB or more) makes it smooth with many warnings and height exaggeration. Without a graphics card the browser draws in software: it works, slowly. 8 GB of memory or more is advised. On the server, the terrain as installed takes about 3 GB of disk and is read through the operating system's file cache, so it adds little memory; a grid is opened once and its tiles are made on request.
 
@@ -200,7 +204,7 @@ Everything needs an account, except the sign-in page. Administrators create the 
 
 **Lost access.** If every administrator is locked out, start the application once with `RESET_ADMIN=admin` (or another administrator's name). That account gets a new one-time password in the same file. It needs access to the server, so it cannot be triggered from a browser.
 
-**Command-line scripts** (`import-sources.py`, `reingest-originals.py`, `smoke-test.py`) sign in as an administrator. Set `NAVNOTAM_USER` and `NAVNOTAM_PASSWORD`, or answer the prompts.
+**Command-line scripts** (`import-sources.py`, `reingest-originals.py`) sign in as an administrator. Set `NAVNOTAM_USER` and `NAVNOTAM_PASSWORD`, or answer the prompts.
 
 ### What protects the application
 
@@ -253,6 +257,9 @@ When something fails, the map moves to the next way of drawing and the bottom ba
 | The graphics card stops responding during a session | The same, at once, keeping the view and the warnings. Reloading tries the card again |
 | The warning shapes cannot be fetched | GeoServer draws the warnings |
 | GeoServer is offline at the start or stops answering | The browser draws the warnings. Above `MAX_MAP_FEATURES` it draws the most severe ones and says so |
+
+Planned routes and flights follow the same choice: on the graphics card, as a picture from GeoServer (the bottom bar says "Layer served by GeoServer"), or by the browser itself when GeoServer fails. While a waypoint is dragged the browser draws it, and GeoServer's new picture follows.
+
 - **Turning it off:** clear **Draw on the graphics card** in the map's Layers panel. The choice is saved per browser.
 
 ### Using another map
@@ -364,15 +371,16 @@ It is a separate application with its own port, context path and database schema
 
 ### Linux
 
+On Ubuntu, `sudo sh deploy/install-ubuntu.sh` installs everything as services, with PostgreSQL, PostGIS and nginx with HTTPS. [DEPLOY.md](DEPLOY.md) has the steps, sizes for 50 to 400 people, and what to add beyond that.
+
+On another distribution:
+
 ```sh
-sudo apt install openjdk-17-jre postgresql postgresql-16-postgis-3   # or your distribution's packages
 sudo -u postgres psql -c "CREATE ROLE navnotam LOGIN PASSWORD 'choose-a-password'" -c "CREATE DATABASE navnotam OWNER navnotam"
 sudo -u postgres psql -d navnotam -c "CREATE EXTENSION postgis" -c "CREATE EXTENSION pg_trgm"
-mkdir -p ~/.config/navnotam && cp deploy/navnotam.env.example ~/.config/navnotam/navnotam.env && chmod 600 ~/.config/navnotam/navnotam.env   # fill in DB_PASSWORD and the rest; never inside the project folder
-sh start.sh
+mkdir -p ~/.config/navnotam && cp deploy/navnotam.env.example ~/.config/navnotam/navnotam.env && chmod 600 ~/.config/navnotam/navnotam.env   # fill in the passwords; never inside the project folder
+sh start.sh                                    # addresses and ports: services.ini
 ```
-
-For a server, install `deploy/navnotam.service` as a systemd service (instructions are at the top of the file). It runs as its own unprivileged account with a read-only system, restarts after a crash, and stops cleanly.
 
 ### Running several servers
 
@@ -419,7 +427,7 @@ Without PowerShell, run `CREATE EXTENSION postgis; CREATE EXTENSION pg_trgm;` in
 
 ### Configuration
 
-Set these as environment variables. Defaults are for the local setup above, so **change every password for production**.
+Addresses, ports and the size of the server are set in `services.ini`. The variables below are for everything else, and for containers or an external Tomcat: **a variable wins over the file**. With `start.ps1` the addresses always come from the file.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -434,7 +442,9 @@ Set these as environment variables. Defaults are for the local setup above, so *
 | `RESET_ADMIN` | none | An administrator's name: gives that account a new one-time password at start-up. Remove it afterwards. |
 | `SESSION_TIMEOUT` | `30m` | How long an idle session lasts |
 | `SESSION_MAX_LIFETIME` | `12h` | The longest a session lasts however active it is; then the person signs in again |
-| `DB_POOL_SIZE` | `12` | Database connections per instance. With several instances, keep the total under PostgreSQL's `max_connections`. |
+| `DB_POOL_SIZE` | by `SIZE`: 8, 16, 30 | Database connections per instance. With several instances, keep the total under PostgreSQL's `max_connections`. |
+| `SERVER_THREADS`, `SERVER_QUEUE` | by `SIZE`: 60/64, 200/200, 400/400 | Requests worked on at once, and how many more may wait |
+| `CACHE_MB` | by `SIZE`: 24, 64, 192 | Memory for answers many people ask for (warning lists, 3D scenes, map pictures) |
 | `SERVER_ADDRESS` | `127.0.0.1` | Network address to listen on, with `java -jar`. Anything but this computer needs HTTPS or an HTTPS proxy. |
 | `SERVER_SSL_KEY_STORE`, `SERVER_SSL_KEY_STORE_PASSWORD`, `SERVER_SSL_KEY_STORE_TYPE` | none | HTTPS certificate for `java -jar` (Spring Boot's standard settings) |
 | `SERVER_FORWARD_HEADERS_STRATEGY` | none | Set `native` when an HTTPS reverse proxy is in front, so the application knows requests arrived encrypted |
@@ -454,7 +464,7 @@ GeoServer needs no manual setup. The application creates the workspace, data sto
 
 ### Before going live
 
-- **Use HTTPS.** Either give the application a certificate (`SERVER_SSL_*`) and `SERVER_ADDRESS=0.0.0.0`, or keep it on `127.0.0.1` behind your HTTPS reverse proxy with `SERVER_FORWARD_HEADERS_STRATEGY=native`. Without one of these it will not listen on the network, because sign-in passwords would cross it unencrypted. In an external Tomcat, configure HTTPS on Tomcat's connector.
+- **Use HTTPS.** Either give the application a certificate (`APP_HTTPS_CERT` and `APP_HTTPS_KEY` in `services.ini`; `java scripts/MakeCertificate.java` makes one for your own network) and `APP_HOST=0.0.0.0`, or keep it on `127.0.0.1` behind your HTTPS reverse proxy with `APP_BEHIND_PROXY=yes`. Without one of these it will not listen on the network, because sign-in passwords would cross it unencrypted. In an external Tomcat, configure HTTPS on Tomcat's connector.
 - **Set every password from the environment**, never in files that are copied around: `DB_PASSWORD`, `GEOSERVER_PASSWORD`, and `ADMIN_PASSWORD` only for the first start.
 - **Create named accounts** for each person, rather than sharing one, so the security log says who did what.
 - **Behind a proxy**, the per-address sign-in limit sees the proxy's address unless the proxy passes the client address on and `SERVER_FORWARD_HEADERS_STRATEGY` is set.
@@ -555,6 +565,10 @@ All paths are relative to the context path. Filters shared by the warning endpoi
 | `GET api/ports/map`, `GET api/aerodromes/map?small=`, `GET api/airways/map` (each with `west=&south=&east=&north=`) | Ports, aerodromes and imported airway segments in the view, for the chart layers |
 | `GET api/overlays`, `GET api/overlays/{id}` | Shapes over the map (shapefiles, GeoJSON) and one overlay's GeoJSON |
 | `GET api/ports?q=` | Ports by UN/LOCODE or name |
+| `GET api/scene/warnings?<filters>&volumes=` | The filtered warnings as a 3D scene: triangles and outlines on the terrain (binary, described in `scene/WarningScene.java`) |
+| `POST api/scene/journey` | The movement of a ship or aircraft along `{kind, points: [[lat, lon, altFt, hours], ...]}`, moment by moment |
+| `GET api/scene/structures?west=&south=&east=&north=` | Ports and airports in a box, with height and direction, for the 3D objects |
+| `POST gis/route?<WMS window>` | A route or flight plan drawn by GeoServer as a PNG: `{shapes: [{kind, label, points}]}` |
 | `POST api/routes/auto` | Shortest route along the lanes: `{from, to, via, avoid}`, each place `{port}` or `{lat, lon}`; returns waypoints, stores nothing |
 | `GET api/nav/search?q=`, `GET api/nav/leg?from=&to=&speedKn=` | Aerodromes, navaids and waypoints; the shortest leg between two of them or positions |
 | `GET`, `POST api/aircraft`; `DELETE api/aircraft/{id}` | Generic and your own aircraft profiles |
@@ -586,11 +600,11 @@ Everything except `api/health`, `api/auth/me` and the sign-in page needs a signe
 ## Testing
 
 ```powershell
-mvnw.cmd test                      # parsers, with no database needed
-python scripts\smoke-test.py       # end to end, against a running application
+java -cp target\classes scripts\CheckShapes.java   # warning texts become the right shapes; no database needed
+java scripts\LoadTest.java <address> 200 30        # 200 people at once, each with the 3D globe open
 ```
 
-The unit tests run against real files in `src/test/resources/samples` (taken from the previous project). The military grid conversions are checked against values from the independent Python `mgrs` and `pyproj` libraries. `smoke-test.py` adds a few small test warnings to the database, so run it on a development database.
+`CheckShapes.java` holds texts that were once drawn wrongly, with what they must become: add one whenever a warning looks wrong on the map. `LoadTest.java` signs in with `NAVNOTAM_USER` and `NAVNOTAM_PASSWORD`. Run it outside working hours, since it keeps the server fully busy.
 
 ### Measured performance
 
@@ -605,6 +619,21 @@ With 300,000 synthetic warnings and 300,000 shapes on a desktop PC, using the lo
 | WMS map image | 120 to 700 ms |
 | Base map tile | 2 ms |
 | Ingest a 30-page NOTAM summary | 0.2 to 0.6 s |
+
+**200 people at the same time**, each signed in with the 3D globe open and moving the view (`scripts\LoadTest.java`, 20 seconds, `SIZE=SMALL`: the application has 512 MB of memory; test and server on one desktop PC with 24 processor threads). About 2,200 requests and 200 MB a second, none failed:
+
+| Request | Middle (ms) | 95 of 100 within (ms) |
+|---|---|---|
+| Sign in | 253 | 341 |
+| Warnings on the chart, warning list | 1 to 2 | 371 |
+| 3D scene of all warnings | 4 | 723 |
+| Map and terrain tiles | 1 | 63 |
+| Route along the shipping lanes | 1 | 7 |
+| CesiumJS, the 3D library (once a day for each browser) | 350 | 620 |
+
+A server with fewer processor cores answers more slowly, and the network to it must carry what is sent: on a gigabit network about 110 MB a second.
+
+The slowest figures are from the first seconds, when all 200 open the page and the globe in the same moment.
 
 ## Updating reference data
 

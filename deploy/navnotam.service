@@ -1,14 +1,5 @@
 # systemd service for the NAVAREA / NOTAM Visualizer on Linux.
-#
-# Install (as root):
-#   useradd --system --home /opt/navnotam --shell /usr/sbin/nologin navnotam
-#   mkdir -p /opt/navnotam/warning-files /opt/navnotam/maps /etc/navnotam
-#   cp target/navnotam.war /opt/navnotam/
-#   cp deploy/navnotam.env.example /etc/navnotam/navnotam.env   # then fill in the passwords
-#   chown -R navnotam:navnotam /opt/navnotam
-#   chown root:navnotam /etc/navnotam/navnotam.env && chmod 640 /etc/navnotam/navnotam.env
-#   cp deploy/navnotam.service /etc/systemd/system/
-#   systemctl daemon-reload && systemctl enable --now navnotam
+# Installed by install-ubuntu.sh (addresses and ports: /opt/navnotam/services.ini, passwords: /etc/navnotam/navnotam.env).
 #
 # Check it: systemctl status navnotam;  journalctl -u navnotam -f;  curl http://127.0.0.1:8095/navnotam/api/health
 
@@ -25,11 +16,15 @@ Group=navnotam
 WorkingDirectory=/opt/navnotam
 EnvironmentFile=/etc/navnotam/navnotam.env
 Environment=APP_HOME=/opt/navnotam
-ExecStart=/usr/bin/java -Xms256m -Xmx1g -jar /opt/navnotam/navnotam.war
+# Both come from navnotam.service.d/size.conf (SIZE in services.ini).
+Environment=JAVA_MEMORY=-Xmx1536m JAVA_TUNING=-XX:+UseG1GC
+ExecStart=/usr/bin/java -Xms128m $JAVA_MEMORY $JAVA_TUNING -jar /opt/navnotam/navnotam.war
 # Fault tolerance: restarted after a crash, a few seconds later, without limit; stopped cleanly with SIGTERM,
 # letting requests in progress finish (server.shutdown=graceful).
 Restart=on-failure
 RestartSec=5
+# Room for several hundred people at the same time.
+LimitNOFILE=65536
 TimeoutStopSec=45
 SuccessExitStatus=143
 
@@ -45,7 +40,7 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
 RestrictNamespaces=true
-ReadWritePaths=/opt/navnotam/warning-files /opt/navnotam/maps /opt/navnotam
+ReadWritePaths=/opt/navnotam
 UMask=0027
 
 [Install]

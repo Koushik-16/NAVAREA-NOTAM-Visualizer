@@ -20,7 +20,7 @@ $dev = Join-Path $root '.dev'
 $dl = Join-Path $dev 'downloads'
 New-Item -ItemType Directory -Force $dl | Out-Null
 . (Join-Path $PSScriptRoot 'secrets.ps1')
-$ports = Get-NavPorts $root
+$ports = Get-NavServices $root
 
 # The versions this project is tested with. Check https://www.postgresql.org/support/security/,
 # https://geoserver.org/release/stable/ and https://postgis.net/ for newer patch releases.
@@ -178,7 +178,7 @@ if ((Installed-PostgisVersion) -ne $PostgisVersion) {
 # Existing databases take the new PostGIS release. The server is started for this and stopped again.
 if (Test-Path (Join-Path $pgData 'PG_VERSION')) {
     $secrets = Read-NavSecrets $root
-    # The port PostgreSQL is set to now; dev-start.ps1 moves it to the one in ports.ini on its next start.
+    # The port PostgreSQL is set to now; dev-start.ps1 moves it to the one in services.ini on its next start.
     $portLine = @(Get-Content (Join-Path $pgData 'postgresql.conf') | Where-Object { $_ -match '^\s*port\s*=\s*\d+' }) | Select-Object -Last 1
     $pgPort = if ($portLine) { [int]([regex]::Match($portLine, '\d+').Value) } else { $ports.POSTGRES_PORT }
     & (Join-Path $pgBin 'pg_ctl.exe') -D $pgData status *> $null

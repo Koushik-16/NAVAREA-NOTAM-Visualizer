@@ -1,4 +1,4 @@
-# Shared by the start, stop, build and setup scripts: the ports (ports.ini), the passwords, and the Java to use.
+# Shared by the start, stop, build and setup scripts: the addresses and ports (services.ini), the passwords, and the Java to use.
 #
 # Passwords are kept in two copies, both readable by this Windows account only:
 #   secrets\passwords.json                                  in the project folder, so the folder carries them to
@@ -20,25 +20,83 @@ function Restrict-ToMe($path) {
     }
 }
 
-# ---- Ports ----
+# ---- Addresses and ports ----
 
-# APP_PORT, POSTGRES_PORT and GEOSERVER_PORT from ports.ini in the project folder, as numbers.
-function Get-NavPorts([string]$root) {
-    $ports = [ordered]@{ APP_PORT = 8095; POSTGRES_PORT = 5433; GEOSERVER_PORT = 8600 }
-    $file = Join-Path $root 'ports.ini'
-    if (Test-Path $file) {
+# Whether an address is this computer's own.
+function Test-NavLocalHost([string]$name) {
+    if ($name -in '127.0.0.1', 'localhost', '::1', '0.0.0.0', '::' -or $name -eq $env:COMPUTERNAME) { return $true }
+    $own = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+        ForEach-Object { $_.GetIPProperties().UnicastAddresses } | ForEach-Object { $_.Address.ToString() })
+    if ($own -contains $name) { return $true }
+    $parsed = $null
+    if ([Net.IPAddress]::TryParse($name, [ref]$parsed)) { return $false }
+    try { return [bool]([Net.Dns]::GetHostAddresses($name) | Where-Object { $own -contains $_.ToString() }) } catch { return $false }
+}
+
+# services.ini in the project folder (ports.ini before it), as an object with the same names. Also:
+#   PostgresHere, GeoserverHere     the service runs on this computer, so the scripts here start and stop it
+#   PostgresClient, GeoserverClient the address to reach it at from this computer
+#   AppUrl                          where the browser on this computer finds the application
+#   Size, AppMemory, GeoserverMemory, JavaOptions
+function Get-NavServices([string]$root) {
+    $s = [ordered]@{
+        APP_HOST = '127.0.0.1'; APP_PORT = 8095; APP_HTTPS_CERT = ''; APP_HTTPS_KEY = ''; APP_BEHIND_PROXY = 'no'; APP_ALLOW_HTTP = 'no'
+        POSTGRES_HOST = '127.0.0.1'; POSTGRES_PORT = 5433; POSTGRES_DATABASE = 'navnotam'; POSTGRES_USER = 'navnotam'; POSTGRES_HOST_FOR_GEOSERVER = ''
+        GEOSERVER_ENABLED = 'yes'; GEOSERVER_HOST = '127.0.0.1'; GEOSERVER_PORT = 8600; SIZE = 'AUTO'
+    }
+    foreach ($name in 'ports.ini', 'services.ini') {
+        $file = Join-Path $root $name
+        if (-not (Test-Path $file)) { continue }
         foreach ($line in Get-Content $file) {
-            if ($line -match '^\s*(APP_PORT|POSTGRES_PORT|GEOSERVER_PORT)\s*=\s*(\S*)\s*$') {
-                $value = 0
-                if (-not [int]::TryParse($Matches[2], [ref]$value) -or $value -lt 1024 -or $value -gt 65535) {
-                    throw "ports.ini: $($Matches[1]) must be a number from 1024 to 65535 (it is '$($Matches[2])')."
+            if ($line -notmatch '^\s*([A-Z_]+)\s*=\s*(.*?)\s*$') { continue }
+            $key = $Matches[1]; $value = $Matches[2]
+            if (-not $s.Contains($key) -or $value -eq '') { continue }
+            if ($key -like '*_PORT') {
+                $number = 0
+                if (-not [int]::TryParse($value, [ref]$number) -or $number -lt 1 -or $number -gt 65535) {
+                    throw "${name}: $key must be a number from 1024 to 65535 (it is '$value')."
                 }
-                $ports[$Matches[1]] = $value
+                $value = $number
             }
+            # What is read here reaches command lines and settings files, so only plain addresses and names pass.
+            if ($key -like '*_HOST*' -and $value -notmatch '^[A-Za-z0-9.:-]{1,253}$') { throw "${name}: $key must be an IP address or a computer name (it is '$value')." }
+            if ($key -in 'POSTGRES_DATABASE', 'POSTGRES_USER' -and $value -notmatch '^[A-Za-z_][A-Za-z0-9_]{0,62}$') { throw "${name}: $key may hold only letters, digits and _ (it is '$value')." }
+            $s[$key] = $value
         }
     }
-    if (@($ports.Values | Select-Object -Unique).Count -ne 3) { throw 'ports.ini: the three ports must all be different.' }
-    return [pscustomobject]$ports
+    $services = [pscustomobject]$s
+    $loopback = '127.0.0.1', 'localhost', '::1'
+    $useGeoserver = $services.GEOSERVER_ENABLED -notmatch '^(no|false|off|0)$'
+    $postgresHere = Test-NavLocalHost $services.POSTGRES_HOST
+    $geoserverHere = $useGeoserver -and (Test-NavLocalHost $services.GEOSERVER_HOST)
+    $here = @($services.APP_PORT)
+    if ($postgresHere) { $here += $services.POSTGRES_PORT }
+    if ($geoserverHere) { $here += $services.GEOSERVER_PORT }
+    if (@($here | Select-Object -Unique).Count -ne $here.Count) { throw 'services.ini: the ports of the services on this computer must all be different.' }
+
+    $memoryGb = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
+    $size = "$($services.SIZE)".ToUpperInvariant()
+    if ($size -eq 'AUTO') {
+        $size = if ($memoryGb -lt 6 -or [Environment]::ProcessorCount -le 2) { 'SMALL' } elseif ($memoryGb -ge 24 -and [Environment]::ProcessorCount -ge 8) { 'LARGE' } else { 'NORMAL' }
+    }
+    if ($size -notin 'SMALL', 'NORMAL', 'LARGE') { throw "services.ini: SIZE must be AUTO, SMALL, NORMAL or LARGE (it is '$($services.SIZE)')." }
+    $memory = @{ SMALL = @('512m', '512m'); NORMAL = @('1536m', '1g'); LARGE = @('4g', '2g') }[$size]
+    # The serial collector needs the least memory beside the heap itself.
+    $options = if ($size -eq 'SMALL') { @('-XX:+UseSerialGC', '-Xss512k') } else { @('-XX:+UseG1GC', '-XX:+UseStringDeduplication') }
+    # Out of memory: stop, and be started again, rather than go on half broken. Nobody is signed out by it.
+    $options += '-XX:+ExitOnOutOfMemoryError'
+
+    $secure = [bool]$services.APP_HTTPS_CERT
+    $appName = if ($services.APP_HOST -in ($loopback + '0.0.0.0', '::')) { 'localhost' } else { $services.APP_HOST }
+    foreach ($extra in @{
+            UseGeoserver = $useGeoserver; PostgresHere = $postgresHere; GeoserverHere = $geoserverHere
+            PostgresLoopback = $services.POSTGRES_HOST -in $loopback; GeoserverLoopback = $services.GEOSERVER_HOST -in $loopback
+            PostgresClient = $(if ($postgresHere) { 'localhost' } else { $services.POSTGRES_HOST })
+            GeoserverClient = $(if ($services.GEOSERVER_HOST -in '0.0.0.0', '::', 'localhost') { '127.0.0.1' } else { $services.GEOSERVER_HOST })
+            AppUrl = "http$(if ($secure) { 's' })://${appName}:$($services.APP_PORT)/navnotam/"; AppSecure = $secure
+            Size = $size; AppMemory = $memory[0]; GeoserverMemory = $memory[1]; JavaOptions = $options
+        }.GetEnumerator()) { $services | Add-Member -NotePropertyName $extra.Key -NotePropertyValue $extra.Value -Force }
+    return $services
 }
 
 # ---- Passwords ----
@@ -145,12 +203,14 @@ function New-Secret {
 # The JDK installed on this computer: NAVNOTAM_JAVA_HOME if set, else JAVA_HOME, else the java on the PATH.
 # Java 17 or newer is needed; the application is compiled for Java 17, so it runs on 17 and every later version.
 function Get-NavJavaHome([string]$root) {
+    # java prints its settings to the error output, which Windows PowerShell would otherwise stop at.
+    $ErrorActionPreference = 'Continue'
     $candidates = [System.Collections.Generic.List[string]]::new()
     foreach ($value in @($env:NAVNOTAM_JAVA_HOME, $env:JAVA_HOME)) { if ($value) { $candidates.Add($value) } }
     foreach ($command in @(Get-Command java.exe -All -ErrorAction SilentlyContinue)) {
         # Oracle's installer puts a small launcher in ...\javapath; the JDK itself is found through java's own settings.
         try {
-            $found = (& $command.Source -XshowSettings:properties -version 2>&1 | Select-String '^\s*java\.home\s*=\s*(.+)$' |
+            $found = (& $command.Source -XshowSettings:properties -version 2>&1 | ForEach-Object { "$_" } | Select-String '^\s*java\.home\s*=\s*(.+)$' |
                 Select-Object -First 1).Matches.Groups[1].Value.Trim()
             if ($found) { $candidates.Add($found) }
         } catch { }

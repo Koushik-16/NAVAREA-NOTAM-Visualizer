@@ -176,7 +176,7 @@ public class WarningQueryService {
         }
         Map<String, Object> warning = found.get(0);
         warning.put("areas", jdbc.query("""
-                SELECT id, label, shape, radius_nm, location_source, vertices::text AS vertices, ST_AsGeoJSON(geom, 6) AS geometry,
+                SELECT id, label, shape, radius_nm, location_source, note, vertices::text AS vertices, ST_AsGeoJSON(geom, 6) AS geometry,
                        CASE WHEN shape IN ('POLYGON', 'CIRCLE') THEN ST_Area(geom::geography) / 1000000 END AS area_km2
                 FROM warning_area WHERE warning_id = :id ORDER BY seq
                 """, params, (rs, n) -> {
@@ -187,6 +187,7 @@ public class WarningQueryService {
             area.put("radiusNm", rs.getObject("radius_nm"));
             area.put("locationSource", rs.getString("location_source"));
             area.put("vertices", rs.getString("vertices"));
+            area.put("note", rs.getString("note"));
             area.put("geometry", rs.getString("geometry"));
             area.put("areaKm2", rs.getObject("area_km2"));
             return area;

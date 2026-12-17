@@ -12,8 +12,9 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * The settings people edit by hand in the project folder: ports.ini (AIS_UDP_PORT) and devices.ini (NAVTEX and AIS
- * receivers, the inbox, weather and terrain folders). Read once at start; a change takes effect on the next start.
+ * The settings people edit by hand in the project folder: services.ini (the addresses and ports of every service and
+ * receiver; ports.ini before it) and devices.ini (the inbox, weather and terrain folders, and the rest). Read once at
+ * start; a change takes effect on the next start.
  * Folders are relative to the project folder (APP_HOME).
  */
 @Component
@@ -29,6 +30,7 @@ public class LocalSettings {
         this.home = Path.of(appHome != null && !appHome.isBlank() ? appHome : System.getProperty("user.dir")).toAbsolutePath().normalize();
         read(home.resolve("ports.ini"));
         read(home.resolve("devices.ini"));
+        read(home.resolve("services.ini"));
     }
 
     private void read(Path file) {
@@ -42,8 +44,10 @@ public class LocalSettings {
                     continue;
                 }
                 int equals = text.indexOf('=');
-                if (equals > 0) {
-                    values.put(text.substring(0, equals).strip().toUpperCase(java.util.Locale.ROOT), text.substring(equals + 1).strip());
+                String value = text.substring(equals + 1).strip();
+                // An empty line in a later file does not undo a value set in an earlier one.
+                if (equals > 0 && !value.isEmpty()) {
+                    values.put(text.substring(0, equals).strip().toUpperCase(java.util.Locale.ROOT), value);
                 }
             }
         } catch (IOException e) {

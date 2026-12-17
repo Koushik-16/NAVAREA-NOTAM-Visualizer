@@ -83,10 +83,74 @@ public final class CoordinateParser {
     private static final Set<String> MONTH_LETTERS = Set.of(
             "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC");
 
+    /** "1.151919N 0735352E": a list number run into a compact latitude, not latitude 1.15. The longitude shows the notation. */
+    private static final Pattern GLUED_NUMBER = Pattern.compile(
+            "(?<![\\d.A-Za-z])(\\d{1,2}[.)])(?=(?:\\d{6}(?:\\.\\d+)?|\\d{4})\\s?[NS][\\s,/\\-]*(?:\\d{7}(?:\\.\\d+)?|\\d{5})\\s?[EW](?![A-Za-z]))");
+
+    /** "P1 24-03.945N", "BUOY NO 1 25-06.98N": the number before a hyphenated position names it, and is not its degrees. */
+    private static final Pattern NUMBER_BEFORE = Pattern.compile(
+            "(?<![\\d.\\-])(\\d{1,3})(?=[ \\t\\n]+\\d{2,3}-\\d{2}(?:\\.\\d+)?(?:[-'’]\\s?\\d{2}(?:\\.\\d+)?)?\\s*[\"”]?[NSEW](?![A-Za-z]))");
+
+    /** "PJS01 25 02 37.67N": letters and a number in front of a position, unless they are its hemisphere (N25 02 37). */
+    private static final Pattern LABEL_BEFORE = Pattern.compile(
+            "(?<![A-Za-z0-9])(?![NSEW]\\d)([A-Z]{1,4}-?\\d{1,3})(?=[ \\t:.)]+\\d{2}[ \\-]\\d{2})");
+
+    /** A compact position broken over two lines: "130313N0794823E-1308\n29N0795024E". */
+    private static final Pattern BROKEN = Pattern.compile(
+            "(?<![\\d.])([\\s\\S]|^)(\\d{1,6})\\n(\\d{0,6})((?:\\.\\d+)?)([NSEW])(?![A-Za-z])");
+
     private CoordinateParser() {
     }
 
-    public static List<Position> extract(String text) {
+    /**
+     * The text as the patterns should see it, of the same length so every offset still fits the original: numbers
+     * that only name a position are masked, and a position broken over two lines is put back together (its line
+     * break moves in front of it).
+     */
+    static String prepare(String text) {
+        String out = text;
+        for (Pattern pattern : List.of(GLUED_NUMBER, NUMBER_BEFORE, LABEL_BEFORE)) {
+            Matcher m = pattern.matcher(out);
+            StringBuilder masked = null;
+            while (m.find()) {
+                if (masked == null) {
+                    masked = new StringBuilder(out);
+                }
+                for (int i = m.start(1); i < m.end(1); i++) {
+                    if (Character.isDigit(masked.charAt(i)) || masked.charAt(i) == '.') {
+                        masked.setCharAt(i, '#');
+                    }
+                }
+            }
+            if (masked != null) {
+                out = masked.toString();
+            }
+        }
+        Matcher m = BROKEN.matcher(out);
+        StringBuilder joined = null;
+        while (m.find()) {
+            String first = m.group(2);
+            String second = m.group(3);
+            boolean lat = m.group(5).equals("N") || m.group(5).equals("S");
+            char before = m.group(1).isEmpty() ? ' ' : m.group(1).charAt(0);
+            boolean whole = compactLength(first.length() + second.length(), lat);
+            // Joined only when the second line cannot stand alone, or the first is plainly the start of a position.
+            if (whole && (!compactLength(second.length(), lat) || before == '-' || "NSEW".indexOf(before) >= 0)) {
+                if (joined == null) {
+                    joined = new StringBuilder(out);
+                }
+                joined.replace(m.start(2), m.end(3), "\n" + first + second);
+            }
+        }
+        return joined == null ? out : joined.toString();
+    }
+
+    private static boolean compactLength(int digits, boolean lat) {
+        return lat ? digits == 4 || digits == 6 : digits == 5 || digits == 7;
+    }
+
+    public static List<Position> extract(String original) {
+        String text = prepare(original);
         List<Position> positions = new ArrayList<>();
         List<int[]> used = new ArrayList<>();
 
@@ -248,7 +312,26 @@ public final class CoordinateParser {
         }
     }
 
+    private static boolean pairs(String text, List<Component> components, int i) {
+        return i + 1 < components.size() && components.get(i).isLat != components.get(i + 1).isLat
+                && PAIR_GAP.matcher(text.substring(components.get(i).end, components.get(i + 1).start)).matches();
+    }
+
     private static void pair(String text, List<Component> components, List<Position> out) {
+        // The order this text writes positions in. A component left without its partner (an unreadable half) must not
+        // shift every pair after it by one, which would join each longitude to the next position's latitude.
+        int latFirst = 0;
+        int lonFirst = 0;
+        for (int k = 0; k + 1 < components.size(); k++) {
+            if (pairs(text, components, k)) {
+                if (components.get(k).isLat) {
+                    latFirst++;
+                } else {
+                    lonFirst++;
+                }
+            }
+        }
+        boolean startsWithLat = latFirst >= lonFirst;
         int i = 0;
         while (i < components.size()) {
             if (isBox(text, components, i)) {
@@ -270,7 +353,11 @@ public final class CoordinateParser {
             if (i + 1 < components.size()) {
                 Component a = components.get(i);
                 Component b = components.get(i + 1);
-                if (a.isLat != b.isLat && PAIR_GAP.matcher(text.substring(a.end, b.start)).matches()) {
+                if (pairs(text, components, i)) {
+                    if (a.isLat != startsWithLat && pairs(text, components, i + 1)) {
+                        i++;
+                        continue;
+                    }
                     double lat = a.isLat ? a.value : b.value;
                     double lon = a.isLat ? b.value : a.value;
                     out.add(new Position(a.start, b.end, lat, lon, a.notation));

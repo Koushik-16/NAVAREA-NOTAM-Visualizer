@@ -331,8 +331,7 @@
             var color = kind === 'danger' ? '#ff3b3b' : kind === 'stale' ? '#8a96a3' : '#2ee6d6';
             ais.styles[key] = new ol.style.Style({
                 image: moving
-                    ? new ol.style.RegularShape({ points: 3, radius: 8, rotation: direction * Math.PI / 180,
-                        fill: new ol.style.Fill({ color: color }), stroke: new ol.style.Stroke({ color: '#000', width: 1 }) })
+                    ? window.NavIcons.style('ship', color, Math.round(direction / 5) * 5, 24)
                     : new ol.style.Circle({ radius: 4.5, fill: new ol.style.Fill({ color: color }), stroke: new ol.style.Stroke({ color: '#000', width: 1 }) }),
                 zIndex: kind === 'danger' ? 2 : 1
             });

@@ -7,7 +7,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\enable-postgis.ps1 -DbHost db.example.org -Port 5432 -SuperUser postgres
 param(
     [string]$DbHost = 'localhost',
-    # Default: POSTGRES_PORT from ports.ini.
+    # Default: POSTGRES_PORT from services.ini.
     [int]$Port = 0,
     [string]$Database = 'navnotam',
     [string]$SuperUser = 'postgres',
@@ -16,7 +16,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $Port) {
     . (Join-Path $PSScriptRoot 'secrets.ps1')
-    $Port = (Get-NavPorts (Split-Path -Parent $PSScriptRoot)).POSTGRES_PORT
+    $Port = (Get-NavServices (Split-Path -Parent $PSScriptRoot)).POSTGRES_PORT
 }
 
 if (-not $Psql) {

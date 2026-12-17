@@ -387,6 +387,11 @@ The unique constraints on `source_document.file_sha256`, `source_document.text_s
 | `V3__accounts_and_overlap_order.sql` | `auth` schema with `app_user` and `audit_event`; `source_document.uploaded_by`; `draw_size` in the view |
 | `V4__Great_circle_edges` (Java, `db.migration`) | Redraws every stored line, polygon and circle with great-circle edges from its published `vertices`; latitude bands, recognised by re-reading the warning text, keep edges along parallels |
 | `V5__shared_sessions.sql` | `auth.spring_session` and `auth.spring_session_attributes` for Spring Session JDBC |
+| `V6__navtex_and_routes.sql` | NAVTEX messages, routes and their waypoints |
+| `V7__watches_and_alerts.sql` | Watches on areas and routes, and their alerts |
+| `V8__voyages_and_flights.sql` | AIS positions, flights, navigation data |
+| `V9__waypoint_waits.sql` | Waiting time at a waypoint |
+| `V10__Rebuild_warning_shapes` (Java, `db.migration`) | Reads the positions of every stored warning again with the corrected grouping rules, and replaces the shapes that differ |
 
 Flyway runs pending migrations at start-up, in one transaction each, and records them in `flyway_schema_history`. Applied migrations are never edited; each change is a new file.
 
@@ -783,7 +788,8 @@ The full list of threats and protections is in README, *Accounts and security*. 
 | Unit tests | 195 | JUnit 5 | Coordinates, grids, dates, geometry, parsing of real bulletins, filters, map files, password rules, rate limits, URL checks |
 | API security checks | 106 | Python, test copy on its own database | Access without an account, roles, CSRF, limits, preview, duplicates, lockout, sessions, headers, errors |
 | Browser checks | 42 | Python with Playwright, Chrome | Sign-in, account menu, preview and saving, overlaps, admin page, theme, no policy violations |
-| Smoke test | 1 script | `scripts/smoke-test.py` | A running application with real data |
+| Shapes | 10 texts | `scripts/CheckShapes.java` | Compiled classes only |
+| Load | 200 clients | `scripts/LoadTest.java` | A running application with real data |
 
 ---
 
@@ -979,3 +985,5 @@ Spring Security's SPA mode stores a random token in the `XSRF-TOKEN` cookie (rea
 ### Q35. How would the system scale to many more warnings?
 
 All list, count, map and click queries are served by indexes, and paging is keyset based, so response times stay roughly constant as the table grows. Earlier measurements with 300,000 synthetic warnings gave list pages in 3 to 154 ms, WMS images in 120 to 700 ms and tiles in about 2 ms. The ingest lock is an advisory lock in the database, and sessions are stored in PostgreSQL, so several identical application instances can share one PostgreSQL behind a load balancer: any instance can serve any request, and `api/health` answers 503 when an instance loses its database so the balancer skips it. The per-address and per-user rate limits are kept in memory per instance, so with several instances they apply to each one separately; account lockout is in the database and applies across instances.
+
+Answers many people ask for (warning lists, 3D scenes, map pictures, planned movements) are made once and kept compressed in memory (`serve/ResponseCache`), keyed by the filters and the version of the stored warnings (`serve/WarningVersion`), so a change is seen by everybody within a second. `DEPLOY.md` describes the further steps: separate database, several instances, PgBouncer, replication, Redis and RabbitMQ.

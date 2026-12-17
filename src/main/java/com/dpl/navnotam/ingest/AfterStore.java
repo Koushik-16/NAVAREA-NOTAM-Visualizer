@@ -17,14 +17,17 @@ public class AfterStore {
 
     private final MapLayerSync mapLayer;
     private final AlertService alerts;
+    private final com.dpl.navnotam.serve.WarningVersion version;
 
-    public AfterStore(MapLayerSync mapLayer, AlertService alerts) {
+    public AfterStore(MapLayerSync mapLayer, AlertService alerts, com.dpl.navnotam.serve.WarningVersion version) {
         this.mapLayer = mapLayer;
         this.alerts = alerts;
+        this.version = version;
     }
 
     /** Returns the map layer's state: UPDATED, PENDING (GeoServer not reachable yet) or OFF. */
     public String run() {
+        version.changed();
         String layer = mapLayer.afterStore().name();
         try {
             int raised = alerts.check();

@@ -258,7 +258,8 @@ public class IngestService {
                     SELECT ST_AsGeoJSON(g.geom, 6) AS geometry, ST_Area(g.geom::geography) / 1000000 AS area_km2,
                            ST_XMin(g.geom) AS w, ST_YMin(g.geom) AS s, ST_XMax(g.geom) AS e, ST_YMax(g.geom) AS n
                     FROM unnest(?::text[]) WITH ORDINALITY AS t(wkt, ord)
-                    CROSS JOIN LATERAL (SELECT ST_MakeValid(ST_GeomFromText(t.wkt, 4326)) AS geom) g
+                    CROSS JOIN LATERAL (SELECT """ + ParsedArea.geometrySql("t.wkt") + """
+                     AS geom) g
                     ORDER BY t.ord
                     """);
             ps.setArray(1, textArray(ps, wkts));
@@ -595,18 +596,17 @@ public class IngestService {
                 int seq = 0;
                 for (ParsedArea area : warning.areas) {
                     rows.add(new Object[] {idsByKey.get(warning.naturalKey), seq++, area.label(), area.shape().name(), area.radiusNm(),
-                            area.source().name(), verticesJson(area), area.wkt()});
+                            area.source().name(), verticesJson(area), area.note(), area.wkt()});
                 }
             }
         }
         if (rows.isEmpty()) {
             return;
         }
-        int[] types = {Types.BIGINT, Types.INTEGER, Types.VARCHAR, Types.VARCHAR, Types.DOUBLE, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR};
+        int[] types = {Types.BIGINT, Types.INTEGER, Types.VARCHAR, Types.VARCHAR, Types.DOUBLE, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR};
         jdbc.batchUpdate("""
-                INSERT INTO warning_area (warning_id, seq, label, shape, radius_nm, location_source, vertices, geom)
-                VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ST_MakeValid(ST_GeomFromText(?, 4326)))
-                """, rows, types);
+                INSERT INTO warning_area (warning_id, seq, label, shape, radius_nm, location_source, vertices, note, geom)
+                VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, """ + ParsedArea.GEOMETRY_OF_PARAMETER + ")", rows, types);
     }
 
     private void insertSources(java.util.Collection<ParsedWarning> warnings, Map<String, Long> idsByKey, long documentId) {

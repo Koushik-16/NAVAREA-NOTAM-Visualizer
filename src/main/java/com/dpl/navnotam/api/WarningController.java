@@ -4,10 +4,13 @@ import com.dpl.navnotam.config.AppProperties;
 import com.dpl.navnotam.search.MapExclusions;
 import com.dpl.navnotam.search.WarningFilter;
 import com.dpl.navnotam.search.WarningQueryService;
+import com.dpl.navnotam.serve.ResponseCache;
+import com.dpl.navnotam.serve.WarningVersion;
 import com.dpl.navnotam.search.WarningWorkbook;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -36,9 +39,16 @@ public class WarningController {
     private final AppProperties properties;
     private final WarningWorkbook workbook;
     private final com.dpl.navnotam.search.S124Writer s124;
+    private final ResponseCache cache;
+    private final WarningVersion version;
+    private final tools.jackson.databind.json.JsonMapper json;
 
     public WarningController(WarningQueryService queries, AppProperties properties, WarningWorkbook workbook,
-                             com.dpl.navnotam.search.S124Writer s124) {
+                             com.dpl.navnotam.search.S124Writer s124, ResponseCache cache, WarningVersion version,
+                             tools.jackson.databind.json.JsonMapper json) {
+        this.json = json;
+        this.cache = cache;
+        this.version = version;
         this.queries = queries;
         this.properties = properties;
         this.workbook = workbook;
@@ -57,9 +67,15 @@ public class WarningController {
         return body;
     }
 
+    /** Kept at most this long: whether a warning is in force depends on the time as well as on what is stored. */
+    static final long KEEP_MS = 20_000;
+
     @GetMapping("/facets")
-    public Map<String, Object> facets(HttpServletRequest request) {
-        return queries.facets(WarningFilter.from(request), MapExclusions.from(request));
+    public ResponseEntity<byte[]> facets(HttpServletRequest request) {
+        WarningFilter filter = WarningFilter.from(request);
+        MapExclusions exclusions = MapExclusions.from(request);
+        return ResponseCache.respond(request, cache.get("facets|" + version.current() + "|" + filter.key() + "|" + exclusions.sql("w", "a"), MediaType.APPLICATION_JSON, KEEP_MS,
+                () -> json.writeValueAsBytes(queries.facets(filter, exclusions))), CacheControl.noCache());
     }
 
     @GetMapping("/extent")
@@ -82,9 +98,12 @@ public class WarningController {
     }
 
     @GetMapping(value = "/geojson", produces = {GEOJSON, "application/json"})
-    public ResponseEntity<String> geoJson(HttpServletRequest request) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(queries.geoJson(WarningFilter.from(request), MapExclusions.from(request), properties.query().maxMapFeatures()));
+    public ResponseEntity<byte[]> geoJson(HttpServletRequest request) {
+        WarningFilter filter = WarningFilter.from(request);
+        MapExclusions exclusions = MapExclusions.from(request);
+        // The same shapes for everyone with the same filters, so they are made once for all of them.
+        return ResponseCache.respond(request, cache.get("geojson|" + version.current() + "|" + filter.key() + "|" + exclusions.sql("w", "a"), MediaType.parseMediaType(GEOJSON), KEEP_MS,
+                () -> queries.geoJson(filter, exclusions, properties.query().maxMapFeatures()).getBytes(StandardCharsets.UTF_8)), CacheControl.noCache());
     }
 
     @GetMapping(value = "/export.geojson", produces = GEOJSON)

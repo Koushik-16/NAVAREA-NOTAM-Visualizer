@@ -79,6 +79,8 @@ public class AccountStateFilter extends OncePerRequestFilter {
                 case "/api/documents/preview", "/api/documents" -> 30;
                 case "/api/preview" -> 60;
                 case "/api/auth/password" -> 10;
+                case "/gis/route" -> 240;
+                case "/api/scene/journey" -> 60;
                 default -> path.startsWith("/api/admin/") ? 60 : 0;
             };
         }

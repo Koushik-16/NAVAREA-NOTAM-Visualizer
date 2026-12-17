@@ -87,6 +87,12 @@ public record WarningFilter(
                 mapped(request.getParameter("mapped")));
     }
 
+    /** Everything this filter asks for, as text: two filters with the same text give the same answer. */
+    public String key() {
+        return types + "|" + countries + "|" + severities + "|" + categories + "|" + statuses + "|" + from + "|" + to + "|" + at + "|" + terms + "|"
+                + java.util.Arrays.toString(within) + "|" + mapped;
+    }
+
     /** This filter with one multi-choice dimension switched off, for counting that dimension's options. */
     public WarningFilter without(String facet) {
         return new WarningFilter(

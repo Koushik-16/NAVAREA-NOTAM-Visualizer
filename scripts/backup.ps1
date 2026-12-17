@@ -2,7 +2,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\backup.ps1 [-Target D:\navnotam-backups]
 #
 # Restore: create an empty database, then
-#   .dev\pgsql\bin\pg_restore.exe -h localhost -p <POSTGRES_PORT from ports.ini> -U postgres -d navnotam --clean --if-exists <file>.dump
+#   .dev\pgsql\bin\pg_restore.exe -h localhost -p <POSTGRES_PORT from services.ini> -U postgres -d navnotam --clean --if-exists <file>.dump
 # and unpack the matching warning-files zip into the project folder. Maps are not included (they are large
 # and can be copied back from their source); copy the maps folder separately if needed.
 #
@@ -17,14 +17,14 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 . (Join-Path $PSScriptRoot 'secrets.ps1')
 $secrets = Read-NavSecrets $root
 if (-not $secrets) { throw 'No passwords for this installation yet. Start it once with start.bat first.' }
-$pgPort = (Get-NavPorts $root).POSTGRES_PORT
+$services = Get-NavServices $root
 $pgDump = Join-Path $root '.dev\pgsql\bin\pg_dump.exe'
 
 $dump = Join-Path $Target "navnotam-$stamp.dump"
 $env:PGPASSWORD = $secrets.postgres
 try {
     # Custom format: compressed, and pg_restore can restore all of it or single tables.
-    & $pgDump -h localhost -p $pgPort -U postgres -d navnotam -Fc -f $dump
+    & $pgDump -h $services.PostgresClient -p $services.POSTGRES_PORT -U postgres -d $services.POSTGRES_DATABASE -Fc -f $dump
     if ($LASTEXITCODE -ne 0) { throw "pg_dump failed with exit code $LASTEXITCODE" }
 } finally {
     Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue

@@ -3,7 +3,8 @@
 #   sh scripts/backup.sh [target-folder]
 # Run it daily from cron or a systemd timer, for example:  15 2 * * *  sh /opt/navnotam/scripts/backup.sh /var/backups/navnotam
 #
-# Reads DB_URL, DB_USER and DB_PASSWORD like the application (from the environment, or ~/.config/navnotam/navnotam.env or /etc/navnotam/navnotam.env, never from the project folder).
+# The database address comes from services.ini, the password from the environment, ~/.config/navnotam/navnotam.env or
+# /etc/navnotam/navnotam.env, like for the application. DB_URL, when set, wins.
 # Restore:  pg_restore -d navnotam --clean --if-exists <file>.dump   and unpack the matching warning-files archive.
 # A backup holds account password hashes and the security log: keep it readable by administrators only.
 set -eu
@@ -14,7 +15,9 @@ for env in "${NAVNOTAM_ENV:-}" "${XDG_CONFIG_HOME:-$HOME/.config}/navnotam/navno
     if [ -f "$env" ]; then set -a; . "$env"; set +a; break; fi
 done
 : "${DB_PASSWORD:?DB_PASSWORD is not set}"
-URL="${DB_URL:-jdbc:postgresql://localhost:5432/navnotam}"
+. "$ROOT/scripts/services.sh"
+nav_services "$ROOT/services.ini"
+URL="${DB_URL:-jdbc:postgresql://$POSTGRES_HOST:$POSTGRES_PORT/$POSTGRES_DATABASE}"
 HOSTPORT="$(echo "$URL" | sed -E 's#^jdbc:postgresql://([^/]+)/.*#\1#')"
 DB="$(echo "$URL" | sed -E 's#^jdbc:postgresql://[^/]+/([^?]+).*#\1#')"
 HOST="${HOSTPORT%%:*}"
@@ -23,7 +26,7 @@ PORT="$(echo "$HOSTPORT" | grep -q : && echo "${HOSTPORT##*:}" || echo 5432)"
 umask 077
 mkdir -p "$TARGET"
 STAMP="$(date +%Y%m%d-%H%M%S)"
-PGPASSWORD="$DB_PASSWORD" pg_dump -h "$HOST" -p "$PORT" -U "${DB_USER:-navnotam}" -d "$DB" -Fc -f "$TARGET/navnotam-$STAMP.dump"
+PGPASSWORD="$DB_PASSWORD" pg_dump -h "$HOST" -p "$PORT" -U "${DB_USER:-$POSTGRES_USER}" -d "$DB" -Fc -f "$TARGET/navnotam-$STAMP.dump"
 
 ORIGINALS="${ARCHIVE_DIR:-${APP_HOME:-$ROOT}/warning-files}"
 if [ -d "$ORIGINALS" ]; then

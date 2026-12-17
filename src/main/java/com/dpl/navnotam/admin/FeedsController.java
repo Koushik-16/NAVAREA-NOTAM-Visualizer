@@ -15,7 +15,7 @@ import java.util.Map;
 
 /**
  * For administrators: how the offline inputs are doing. NAVTEX and AIS receivers, the inbox folder, OCR, weather
- * files and terrain, as set in devices.ini and ports.ini. Folder paths are shown to administrators only.
+ * files and terrain, as set in devices.ini and services.ini. Folder paths are shown to administrators only.
  */
 @RestController
 @PreAuthorize("hasRole('ADMIN')")

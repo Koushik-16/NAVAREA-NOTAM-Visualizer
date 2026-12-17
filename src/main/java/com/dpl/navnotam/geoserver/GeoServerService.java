@@ -251,6 +251,9 @@ public class GeoServerService {
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
+    /** Pictures GeoServer draws at the same moment. The rest wait their turn here, so a crowd cannot overload it. */
+    private final java.util.concurrent.Semaphore drawing = new java.util.concurrent.Semaphore(Math.max(2, Math.min(16, Runtime.getRuntime().availableProcessors())), true);
+
     /** Runs a WMS GetMap with server-built parameters. Browsers never reach GeoServer directly. */
     public Optional<byte[]> getMap(Map<String, String> params, String cql) throws IOException, InterruptedException {
         // Sent as a form, because a long list of switched-off shapes would not fit in a URL.
@@ -258,11 +261,34 @@ public class GeoServerService {
         params.forEach((key, value) -> form.append(key).append('=').append(encode(value)).append('&'));
         form.append("LAYERS=").append(encode(config.workspace() + ":" + LAYER));
         form.append("&STYLES=&CQL_FILTER=").append(encode(cql));
-        HttpRequest request = HttpRequest.newBuilder(URI.create(config.url() + "/" + config.workspace() + "/wms"))
+        return picture("/" + config.workspace() + "/wms", form.toString());
+    }
+
+    /** Draws a route or flight plan sent with the request (see {@link RouteDrawing}). */
+    public Optional<byte[]> drawRoute(Map<String, String> params, String sld) throws IOException, InterruptedException {
+        StringBuilder form = new StringBuilder();
+        params.forEach((key, value) -> form.append(key).append('=').append(encode(value)).append('&'));
+        return picture("/wms", form.append("SLD_BODY=").append(encode(sld)).toString());
+    }
+
+    private Optional<byte[]> picture(String path, String form) throws IOException, InterruptedException {
+        if (!drawing.tryAcquire(20, java.util.concurrent.TimeUnit.SECONDS)) {
+            log.warn("GeoServer is too busy to draw; a picture was turned away");
+            return Optional.empty();
+        }
+        try {
+            return drawPicture(path, form);
+        } finally {
+            drawing.release();
+        }
+    }
+
+    private Optional<byte[]> drawPicture(String path, String form) throws IOException, InterruptedException {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(config.url() + path))
                 .timeout(Duration.ofSeconds(30))
                 .header("Authorization", authorization)
                 .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.ofString(form.toString())).build();
+                .POST(HttpRequest.BodyPublishers.ofString(form)).build();
         HttpResponse<byte[]> response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
         String type = response.headers().firstValue("Content-Type").orElse("");
         if (response.statusCode() == 200 && type.startsWith("image/")) {

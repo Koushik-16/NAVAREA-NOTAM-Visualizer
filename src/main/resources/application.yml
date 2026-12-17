@@ -3,6 +3,20 @@ server:
   # Only this computer can connect unless this is changed. Listening on a network address also needs
   # HTTPS (SERVER_SSL_*) or an HTTPS proxy in front (SERVER_FORWARD_HEADERS_STRATEGY=native); see README.
   address: ${SERVER_ADDRESS:127.0.0.1}
+  # The addresses, ports and size settings below come from services.ini in the project folder (ServicesFile.java);
+  # an environment variable of the same name wins over it.
+  tomcat:
+    threads:
+      # Requests worked on at the same moment. 200 people at once need far fewer than 200: most answers take a few ms.
+      max: ${SERVER_THREADS:200}
+      min-spare: 10
+    # Requests that may wait for a free thread; past this a browser is told to try again, rather than everything slowing down.
+    accept-count: ${SERVER_QUEUE:200}
+    max-connections: 4000
+    connection-timeout: 20s
+    keep-alive-timeout: 30s
+    # A globe opens hundreds of tiles in a row; each new connection costs time.
+    max-keep-alive-requests: 2000
   servlet:
     context-path: ${CONTEXT_PATH:/navnotam}
     session:
@@ -74,6 +88,8 @@ spring:
           no-cache: true
 
 app:
+  # Memory for answers shared by everyone (warnings on the chart, the 3D scene, GeoServer pictures), in MB.
+  cache-mb: ${CACHE_MB:64}
   admin:
     # The first administrator. With no valid ADMIN_PASSWORD, a one-time password is generated instead.
     username: ${ADMIN_USER:admin}
@@ -98,7 +114,7 @@ app:
     dir: ${ARCHIVE_DIR:${APP_HOME:${user.dir}}/warning-files}
   mbtiles:
     path: ${MBTILES_PATH:${APP_HOME:${user.dir}}/maps/maptiler-osm-planet.mbtiles}
-    pool-size: 4
+    pool-size: ${MAP_POOL_SIZE:4}
     # Extra maps. Any .mbtiles file here appears in the map's Layers panel, and uploads are saved here.
     maps-dir: ${MAPS_DIR:${APP_HOME:${user.dir}}/maps}
     max-upload: ${MAX_MAP_UPLOAD:100GB}

@@ -17,7 +17,8 @@
     var $ = function (id) { return document.getElementById(id); };
 
     var state = { flight: blankFlight(), plan: null, track: null, aircraft: [], trips: [], dirty: false, request: null };
-    var layers = { plan: null, planSource: null, trips: null, tripsSource: null, leg: null, legSource: null };
+    var drawing = null;     // who paints the plan: the graphics card, GeoServer or the browser (js/drawmode.js)
+    var layers = { plan: null, planSource: null, fly: null, flySource: null, trips: null, tripsSource: null, leg: null, legSource: null };
     var leg = { open: false, picking: 'from' };
     var places = { aerodromes: null, aerodromeSource: null, airways: null, airwaySource: null, request: null, airwayRequest: null };
     var MAX_STOPS = 8;
@@ -466,9 +467,11 @@
         fly.feature = new ol.Feature({ geometry: new ol.geom.Point([0, 0]) });
         fly.feature.set('kind', 'aircraft');
         if (ready) {
-            layers.planSource.addFeature(fly.feature);
+            layers.flySource.clear(true);
+            layers.flySource.addFeature(fly.feature);
             showFly();
         } else {
+            layers.flySource.clear(true);
             $('flAircraftAt').textContent = '';
             if (window.NavGlobe) { window.NavGlobe.clearJourney('flights'); }
         }
@@ -501,12 +504,27 @@
     function showFly() {
         if (!fly.points) { return; }
         var at = flyAt(fly.hours);
-        fly.feature.getGeometry().setCoordinates(ol.proj.fromLonLat([at.lon, at.lat]));
-        fly.feature.set('heading', fly.heading);
-        if ($('flFollow').checked && fly.playing && !(window.NavGlobe && window.NavGlobe.isOn())) {
-            app.map.getView().setCenter(ol.proj.fromLonLat([at.lon, at.lat]));
+        var onGlobe = window.NavGlobe && window.NavGlobe.isOn();
+        if (!onGlobe || !fly.playing) {
+            var here = ol.proj.fromLonLat([at.lon, at.lat]);
+            fly.feature.set('heading', fly.heading, true);
+            fly.feature.getGeometry().setCoordinates(here);
+            if ($('flFollow').checked && fly.playing) { app.keepInView(here); }
         }
         var when = new Date(fly.start + fly.hours * 3600000).toISOString();
+        var globe = window.NavGlobe;
+        if (globe && globe.isOn() && app.currentPage() === 'flights') {
+            var name = $('flName').value.trim() || (state.plan ? state.plan.departure.ident + ' – ' + state.plan.destination.ident : 'Flight');
+            globe.setJourney({ owner: 'flights', kind: 'aircraft', name: name, color: '#ffe14d',
+                key: 'flight-' + fly.key, points: function () { return fly.points.map(function (q) { return [q[0], q[1], q[2], q[3]]; }); } });
+            globe.moveJourney({ lat: at.lat, lon: at.lon, altFt: at.alt, heading: fly.heading, hours: fly.hours,
+                label: name + '  ' + app.formatUtc(when).slice(-5) + '  ' + Math.round(at.alt / 100) * 100 + ' ft',
+                follow: $('flFollow').checked && fly.playing });
+        }
+        // Ten times a second is as fast as anyone reads.
+        var now = performance.now();
+        if (fly.playing && now - (fly.told || 0) < 100) { return; }
+        fly.told = now;
         var box = $('flAircraftAt');
         box.textContent = '';
         [['Time', app.formatUtc(when)],
@@ -520,15 +538,6 @@
             box.appendChild(app.el('dt', { text: row[0] }));
             box.appendChild(app.el('dd', { text: row[1] }));
         });
-        var globe = window.NavGlobe;
-        if (globe && globe.isOn() && app.currentPage() === 'flights') {
-            var name = $('flName').value.trim() || (state.plan ? state.plan.departure.ident + ' – ' + state.plan.destination.ident : 'Flight');
-            globe.setJourney({ owner: 'flights', kind: 'aircraft', name: name, color: fly.kind === 'track' ? FLOWN_COLOR : CURRENT_COLOR,
-                key: 'flight-' + fly.key, points: fly.points.map(function (q) { return [q[0], q[1], q[2]]; }) });
-            globe.moveJourney({ lat: at.lat, lon: at.lon, altFt: at.alt, heading: fly.heading, index: at.index,
-                label: name + '  ' + app.formatUtc(when).slice(-5) + '  ' + Math.round(at.alt / 100) * 100 + ' ft',
-                follow: $('flFollow').checked && fly.playing });
-        }
     }
 
     function toggleFly() {
@@ -536,6 +545,7 @@
         if (fly.playing) { stopFly(); return; }
         if (fly.hours >= fly.duration) { fly.hours = 0; }
         fly.playing = true;
+        if (!(window.NavGlobe && window.NavGlobe.isOn())) { app.bringIntoView(layers.planSource.getExtent()); }
         fly.last = null;
         $('flPlay').classList.add('active');
         $('flPlay').setAttribute('aria-label', 'Pause the flight');
@@ -571,8 +581,7 @@
     function planStyle(feature) {
         var kind = feature.get('kind');
         if (kind === 'aircraft') {
-            return new ol.style.Style({ image: new ol.style.RegularShape({ points: 3, radius: 10, rotation: (feature.get('heading') || 0) * Math.PI / 180,
-                rotateWithView: true, fill: new ol.style.Fill({ color: '#ffffff' }), stroke: new ol.style.Stroke({ color: '#000', width: 2 }) }), zIndex: 10 });
+            return new ol.style.Style({ image: window.NavIcons.style('aircraft', '#ffffff', feature.get('heading'), 36) });
         }
         if (kind === 'path' || kind === 'track') {
             var color = kind === 'track' ? FLOWN_COLOR : CURRENT_COLOR;
@@ -1177,6 +1186,8 @@
         app = window.NavApp;
         layers.planSource = new ol.source.Vector();
         layers.plan = new ol.layer.Vector({ source: layers.planSource, style: planStyle, zIndex: 15, visible: false });
+        layers.flySource = new ol.source.Vector();
+        layers.fly = new ol.layer.Vector({ source: layers.flySource, style: planStyle, zIndex: 16, visible: false, updateWhileAnimating: true, updateWhileInteracting: true });
         layers.tripsSource = new ol.source.Vector();
         layers.trips = new ol.layer.Vector({ source: layers.tripsSource, style: tripStyle, zIndex: 7, visible: false });
         layers.legSource = new ol.source.Vector();
@@ -1185,7 +1196,20 @@
         places.aerodromes = new ol.layer.Vector({ source: places.aerodromeSource, style: aerodromeStyle, zIndex: 18, visible: false, declutter: true });
         places.airwaySource = new ol.source.Vector();
         places.airways = new ol.layer.Vector({ source: places.airwaySource, style: airwayStyle, zIndex: 6, visible: false });
-        [layers.trips, layers.plan, layers.leg, places.aerodromes, places.airways].forEach(function (l) { app.map.addLayer(l); });
+        [layers.trips, layers.plan, layers.fly, layers.leg, places.aerodromes, places.airways].forEach(function (l) { app.map.addLayer(l); });
+        var isLine = function (f) { return f.get('kind') === 'path' || f.get('kind') === 'track'; };
+        drawing = window.NavDraw.create(app, { zIndex: 15, parts: [{
+            layer: layers.plan, style: planStyle, labels: function (f) { return isLine(f) ? null : planStyle(f); },
+            shape: function (f) {
+                var kind = f.get('kind');
+                return { kind: kind === 'path' ? 'plan' : kind === 'track' ? 'track' : kind === 'pseudo' ? 'pseudo' : 'fix', label: f.get('label') };
+            },
+            flat: [
+                { style: { 'stroke-color': [0, 0, 0, 0.6], 'stroke-width': 5, 'stroke-line-cap': 'round', 'stroke-line-join': 'round' } },
+                { filter: ['==', ['get', 'kind'], 'track'], style: { 'stroke-color': FLOWN_COLOR, 'stroke-width': 2.5 } },
+                { filter: ['!=', ['get', 'kind'], 'track'], style: { 'stroke-color': CURRENT_COLOR, 'stroke-width': 2.5 } }
+            ]
+        }] });
         // Drawn on the 3D globe too; saved trips have their own drawing there (at their altitudes).
         [layers.plan, layers.leg, places.aerodromes, places.airways].forEach(function (l) { l.set('globe', true); });
         var moveTimer = null;
@@ -1198,6 +1222,8 @@
         app.onPageShown(function (name) {
             var on = name === 'flights';
             layers.plan.setVisible(on);
+            layers.fly.setVisible(on);
+            drawing.show(on);
             if (!on) {
                 stopFly();
                 if (window.NavGlobe) { window.NavGlobe.clearJourney('flights'); }
@@ -1221,6 +1247,8 @@
                 if (wanted) { openFlight(wanted); }
             });
             layers.plan.setVisible(app.currentPage() === 'flights');
+            layers.fly.setVisible(app.currentPage() === 'flights');
+            drawing.show(app.currentPage() === 'flights');
         }
     }
 

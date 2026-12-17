@@ -2,6 +2,9 @@ package com.dpl.navnotam.api;
 
 import com.dpl.navnotam.config.AppProperties;
 import com.dpl.navnotam.geoserver.GeoServerService;
+import com.dpl.navnotam.geoserver.RouteDrawing;
+import com.dpl.navnotam.serve.ResponseCache;
+import com.dpl.navnotam.serve.WarningVersion;
 import com.dpl.navnotam.parse.CountryResolver;
 import com.dpl.navnotam.ingest.OriginalFileStore;
 import com.dpl.navnotam.search.MapExclusions;
@@ -48,9 +51,13 @@ public class MapController {
     private final CountryResolver countries;
     private final OriginalFileStore originals;
     private final AppProperties properties;
+    private final ResponseCache cache;
+    private final WarningVersion version;
 
     public MapController(MbtilesService tiles, GeoServerService geoServer, WarningQueryService queries, CountryResolver countries, OriginalFileStore originals, AppProperties properties,
-                         OverlayService overlays) {
+                         OverlayService overlays, ResponseCache cache, WarningVersion version) {
+        this.cache = cache;
+        this.version = version;
         this.overlays = overlays;
         this.tiles = tiles;
         this.geoServer = geoServer;
@@ -177,7 +184,55 @@ public class MapController {
      * here from validated values, and GeoServer's address and credentials stay on the server.
      */
     @GetMapping("/gis/wms")
-    public ResponseEntity<byte[]> wms(HttpServletRequest request) throws IOException, InterruptedException {
+    public ResponseEntity<byte[]> wms(HttpServletRequest request) {
+        Map<String, String> params = window(request);
+        String cql = MapExclusions.from(request).narrow(WarningFilter.from(request).toCql());
+        // Many people look at the same default view: it is drawn once for all of them, until the warnings change.
+        return picture(request, "wms|" + version.current() + "|" + params + "|" + cql, () -> geoServer.getMap(params, cql));
+    }
+
+    /**
+     * A route or flight plan drawn by GeoServer, for browsers without a graphics card. The query gives the map window
+     * as for WMS, the body the shapes (see {@link RouteDrawing}). Nothing is stored.
+     */
+    @PostMapping("/gis/route")
+    public ResponseEntity<byte[]> route(HttpServletRequest request, @org.springframework.web.bind.annotation.RequestBody RouteDrawing.Drawing drawing) {
+        Map<String, String> params = window(request);
+        if (!"EPSG:3857".equals(params.get("CRS"))) {
+            throw new IllegalArgumentException("Unsupported CRS.");
+        }
+        String[] box = params.get("BBOX").split(",");
+        String sld = RouteDrawing.sld(drawing, (Double.parseDouble(box[2]) - Double.parseDouble(box[0])) / Integer.parseInt(params.get("WIDTH")));
+        return picture(request, "route|" + params + "|" + ResponseCache.hash(sld.getBytes(java.nio.charset.StandardCharsets.UTF_8)), () -> geoServer.drawRoute(params, sld));
+    }
+
+    private interface Painter {
+        Optional<byte[]> draw() throws IOException, InterruptedException;
+    }
+
+    /** Thrown inside the cache, so that a failed picture is never kept. */
+    private static final class NotDrawn extends RuntimeException {
+    }
+
+    private ResponseEntity<byte[]> picture(HttpServletRequest request, String key, Painter painter) {
+        try {
+            return ResponseCache.respond(request, cache.get(key, MediaType.IMAGE_PNG, 60_000, () -> {
+                try {
+                    return painter.draw().orElseThrow(NotDrawn::new);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new NotDrawn();
+                } catch (IOException e) {
+                    throw new NotDrawn();
+                }
+            }), CacheControl.noCache());
+        } catch (NotDrawn e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).build();
+        }
+    }
+
+    /** The map window asked for, checked value by value. */
+    private static Map<String, String> window(HttpServletRequest request) {
         String crs = request.getParameter("CRS");
         if (crs == null) {
             crs = "EPSG:3857";
@@ -201,13 +256,7 @@ public class MapController {
         params.put("BBOX", bbox);
         params.put("WIDTH", String.valueOf(width));
         params.put("HEIGHT", String.valueOf(height));
-
-        Optional<byte[]> image = geoServer.getMap(params, MapExclusions.from(request).narrow(WarningFilter.from(request).toCql()));
-        return image.map(bytes -> ResponseEntity.ok()
-                        .contentType(MediaType.IMAGE_PNG)
-                        .cacheControl(CacheControl.noStore())
-                        .body(bytes))
-                .orElseGet(() -> ResponseEntity.status(HttpStatus.BAD_GATEWAY).build());
+        return params;
     }
 
     /** Layer feature count from GeoServer WFS, for checking that the map and the list agree. */

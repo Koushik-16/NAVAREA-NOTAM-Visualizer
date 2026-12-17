@@ -39,6 +39,7 @@
 
     var pathSource, wpSource, handleSource, corridorSource, warnSource, shipSource, detourSource;
     var pathLayer, wpLayer, handleLayer, corridorLayer, warnLayer, shipLayer, detourLayer, modify;
+    var drawing = null;     // who paints the route: the graphics card, GeoServer or the browser (js/drawmode.js)
     var detour = null;
     var detourRequest = null;
     var planHooks = [];
@@ -404,6 +405,25 @@
         [detourLayer, corridorLayer, warnLayer, pathLayer, wpLayer].forEach(function (l) { l.set('globe', true); });
         [corridorLayer, warnLayer, pathLayer, detourLayer, handleLayer, wpLayer, shipLayer].forEach(function (layer) { map.addLayer(layer); });
 
+        var plainDetour = detourLayer.getStyleFunction();
+        drawing = window.NavDraw.create(app, { zIndex: 10, parts: [
+            { layer: corridorLayer, style: corridorStyle, shape: function () { return { kind: 'corridor' }; },
+                flat: { 'fill-color': [255, 79, 216, 0.08], 'stroke-color': [255, 79, 216, 0.6], 'stroke-width': 1, 'stroke-line-dash': [4, 4] } },
+            { layer: detourLayer, style: plainDetour, shape: function (f) { return f.getGeometry().getType() === 'Point' ? null : { kind: 'detour' }; }, flat: null },
+            { layer: pathLayer, style: pathStyle, labels: pathLabel,
+                shape: function (f) { return { kind: f.get('legType') === 'RL' ? 'rhumb' : 'route', label: f.get('label') }; },
+                flat: [
+                    { style: { 'stroke-color': [0, 0, 0, 0.55], 'stroke-width': 6, 'stroke-line-cap': 'round', 'stroke-line-join': 'round' } },
+                    { filter: ['==', ['get', 'legType'], 'RL'], style: { 'stroke-color': ROUTE_COLOR, 'stroke-width': 3, 'stroke-line-dash': [10, 6] } },
+                    { filter: ['!=', ['get', 'legType'], 'RL'], style: { 'stroke-color': ROUTE_COLOR, 'stroke-width': 3, 'stroke-line-cap': 'round', 'stroke-line-join': 'round' } }
+                ] },
+            { layer: wpLayer, style: waypointStyle, flat: null, over: function (f) { return f.get('index') === selected; },
+                shape: function (f) {
+                    var w = route.waypoints[f.get('index')];
+                    return { kind: 'waypoint', label: (f.get('index') + 1) + (w && w.name ? ' ' + w.name : '') };
+                } }
+        ] });
+
         modify = new ol.interaction.Modify({ source: wpSource, pixelTolerance: 10, style: function () { return null; } });
         modify.setActive(false);
         modify.on('modifystart', function () { stopPlayback(); });
@@ -459,6 +479,12 @@
             new ol.style.Style({ stroke: new ol.style.Stroke({ color: 'rgba(0,0,0,.55)', width: 6 }) }),
             new ol.style.Style({ stroke: new ol.style.Stroke({ color: feature.get('done') ? '#9aa7b4' : ROUTE_COLOR, width: 3, lineDash: rl ? [10, 6] : undefined }) })
         ];
+        return styles.concat(pathLabel(feature, resolution));
+    }
+
+    /** The length and course of a leg, when there is room for them. */
+    function pathLabel(feature, resolution) {
+        var styles = [];
         var label = feature.get('label');
         var geometry = feature.getGeometry();
         if (label && geometry.getLength() / resolution > 140) {
@@ -520,20 +546,12 @@
         if (feature.get('kind') === 'trail') {
             return new ol.style.Style({ stroke: new ol.style.Stroke({ color: SHIP_COLOR, width: 4 }) });
         }
-        var rotation = rad(feature.get('course') || 0);
-        return [
-            new ol.style.Style({ image: new ol.style.Circle({ radius: 13, fill: new ol.style.Fill({ color: 'rgba(0,0,0,.35)' }) }) }),
-            new ol.style.Style({
-                image: new ol.style.RegularShape({
-                    points: 3, radius: 11, rotation: rotation, rotateWithView: true, scale: [0.75, 1.25],
-                    fill: new ol.style.Fill({ color: SHIP_COLOR }), stroke: new ol.style.Stroke({ color: '#1b1b1b', width: 1.5 })
-                })
-            })
-        ];
+        return new ol.style.Style({ image: window.NavIcons.style('ship', SHIP_COLOR, feature.get('course'), 34) });
     }
 
     function setLayersVisible(on) {
         [corridorLayer, warnLayer, pathLayer, detourLayer, handleLayer, wpLayer, shipLayer].forEach(function (layer) { layer.setVisible(on); });
+        drawing.show(on);
         modify.setActive(on && editable());
         if (!on) { setAddMode(false); stopPlayback(); }
     }
@@ -1119,6 +1137,7 @@
         $('rtTime').disabled = !ready;
         if (!ready) {
             shipSource.clear(true);
+            marks = null;
             $('rtShip').textContent = '';
             if (window.NavGlobe) { window.NavGlobe.clearJourney('routes'); }
             return;
@@ -1128,26 +1147,42 @@
         drawShip();
     }
 
+    /** The ship, its wake and the last stretch of it: three features that are moved rather than made anew at every step. */
+    var marks = null;
+
     function drawShip() {
         var at = positionAt(playback.hours);
-        shipSource.clear(true);
-        var trail = built.path.slice(0, at.index + 1).map(function (p) { return toMap(p.lat, p.lon); });
-        trail.push(toMap(at.lat, at.lon));
-        if (trail.length > 1) {
-            var line = new ol.Feature({ geometry: new ol.geom.LineString(trail) });
-            line.set('kind', 'trail');
-            shipSource.addFeature(line);
+        var here = toMap(at.lat, at.lon);
+        var onGlobe = window.NavGlobe && window.NavGlobe.isOn();
+        // The chart is hidden under the globe, so nothing is drawn (or recentred) there while the globe shows the voyage.
+        if (!onGlobe || !playback.playing) {
+            if (!marks || marks.built !== builtVersion) {
+                marks = { built: builtVersion, index: -1, ship: new ol.Feature({ geometry: new ol.geom.Point(here) }),
+                    wake: new ol.Feature({ geometry: new ol.geom.LineString([here, here]) }), last: new ol.Feature({ geometry: new ol.geom.LineString([here, here]) }) };
+                marks.ship.set('kind', 'ship');
+                marks.wake.set('kind', 'trail');
+                marks.last.set('kind', 'trail');
+                shipSource.clear(true);
+                shipSource.addFeatures([marks.wake, marks.last, marks.ship]);
+            }
+            var from = built.path[at.index];
+            if (marks.index !== at.index) {
+                marks.index = at.index;
+                var wake = built.path.slice(0, at.index + 1).map(function (p) { return toMap(p.lat, p.lon); });
+                marks.wake.getGeometry().setCoordinates(wake.length > 1 ? wake : [wake[0], wake[0]]);
+            }
+            marks.last.getGeometry().setCoordinates([toMap(from.lat, from.lon), here]);
+            marks.ship.set('course', at.course, true);
+            marks.ship.getGeometry().setCoordinates(here);
         }
-        var ship = new ol.Feature({ geometry: new ol.geom.Point(toMap(at.lat, at.lon)) });
-        ship.set('kind', 'ship');
-        ship.set('course', at.course);
-        shipSource.addFeature(ship);
-        if ($('rtFollow').checked && playback.playing) {
-            app.map.getView().setCenter(toMap(at.lat, at.lon));
-        }
+        if ($('rtFollow').checked && playback.playing && !onGlobe) { app.keepInView(here); }
+        shipToGlobe(at);
+        // Ten times a second is as fast as anyone reads.
+        var now = performance.now();
+        if (playback.playing && now - (playback.told || 0) < 100) { return; }
+        playback.told = now;
         updateNearShip(at);
         renderShipReadout(at);
-        shipToGlobe(at);
     }
 
     /** The voyage on the 3D globe too, when it is open: the route, the wake so far, and the ship. */
@@ -1156,8 +1191,8 @@
         if (!globe || !globe.isOn() || app.currentPage() !== 'routes') { return; }
         var name = $('rtName').value.trim() || 'Ship';
         globe.setJourney({ owner: 'routes', kind: 'ship', name: name, color: '#ffe14d', key: 'route-' + builtVersion,
-            points: built.path.map(function (p) { return [p.lat, p.lon, 0]; }) });
-        globe.moveJourney({ lat: at.lat, lon: at.lon, altFt: 0, heading: at.course, index: at.index,
+            points: function () { return built.path.map(function (p) { return [p.lat, p.lon, 0, p.hours]; }); } });
+        globe.moveJourney({ lat: at.lat, lon: at.lon, altFt: 0, heading: at.course, hours: playback.hours,
             label: name + '  ' + timeAt(playback.hours), follow: $('rtFollow').checked && playback.playing });
     }
 
@@ -1211,6 +1246,7 @@
         if (playback.playing) { stopPlayback(); return; }
         if (playback.hours >= built.durationHours) { playback.hours = 0; }
         playback.playing = true;
+        if (!(window.NavGlobe && window.NavGlobe.isOn())) { app.bringIntoView(pathSource.getExtent()); }
         playback.last = null;
         $('rtPlay').classList.add('active');
         $('rtPlay').setAttribute('aria-label', 'Pause the voyage');

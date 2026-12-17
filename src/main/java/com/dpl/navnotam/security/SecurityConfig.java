@@ -92,6 +92,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/flights/*", "/api/aircraft/*").authenticated()
                         // The briefing PDF: built from the same filters as the list, nothing stored.
                         .requestMatchers(HttpMethod.POST, "/api/briefing").authenticated()
+                        // Drawing and playing a route: worked out from what is sent, nothing stored.
+                        .requestMatchers(HttpMethod.POST, "/gis/route", "/api/scene/journey").authenticated()
                         // Anything not named above, such as PUT or DELETE on a path with no such action, is refused outright.
                         .anyRequest().denyAll())
                 // The page reads the XSRF-TOKEN cookie and sends it back as a header on every change.

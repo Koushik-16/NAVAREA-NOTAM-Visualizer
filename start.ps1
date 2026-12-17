@@ -1,6 +1,9 @@
 # Starts PostgreSQL, GeoServer and the application, then opens the browser.
 # Press Ctrl+C to stop the application. scripts\dev-stop.ps1 also stops PostgreSQL and GeoServer.
 #   powershell -ExecutionPolicy Bypass -File start.ps1
+# On a server, without a browser window (deploy\install-windows-service.ps1 makes it start with the computer):
+#   powershell -ExecutionPolicy Bypass -File start.ps1 -Server
+param([switch]$Server)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -9,17 +12,17 @@ $war = Join-Path $root 'target\navnotam.war'
 # The JDK installed on this computer (17 or newer): NAVNOTAM_JAVA_HOME, JAVA_HOME or java on the PATH.
 $javaHome = Get-NavJavaHome $root
 $java = Join-Path $javaHome 'bin\java.exe'
-# All three ports come from ports.ini in this folder.
-$ports = Get-NavPorts $root
-$url = "http://localhost:$($ports.APP_PORT)/navnotam/"
+# The addresses and ports come from services.ini in this folder.
+$services = Get-NavServices $root
+$url = $services.AppUrl
 
 if (-not (Test-Path $war)) {
     & (Join-Path $root 'build.ps1') -SkipTests
 }
 
-# Only one copy can use the port, so a copy left running is replaced.
+# Only one copy can use the port, so a copy of this folder's application left running is replaced.
 Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" |
-    Where-Object { $_.CommandLine -like '*navnotam.war*' } |
+    Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($war, [StringComparison]::OrdinalIgnoreCase) -ge 0 } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -Confirm:$false }
 Start-Sleep -Milliseconds 500
 
@@ -27,7 +30,10 @@ Start-Sleep -Milliseconds 500
 # Reading the passwords here (scripts\secrets.ps1) restores a missing copy, and stops with a plain message if
 # they cannot be read.
 Read-NavSecrets $root | Out-Null
-foreach ($port in $ports.APP_PORT, $ports.POSTGRES_PORT, $ports.GEOSERVER_PORT) {
+$portsHere = @($services.APP_PORT)
+if ($services.PostgresHere) { $portsHere += $services.POSTGRES_PORT }
+if ($services.GeoserverHere) { $portsHere += $services.GEOSERVER_PORT }
+foreach ($port in $portsHere) {
     $listener = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($listener) {
         $process = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
@@ -38,7 +44,7 @@ foreach ($port in $ports.APP_PORT, $ports.POSTGRES_PORT, $ports.GEOSERVER_PORT) 
             ($commandLine -and $commandLine.IndexOf((Join-Path $root '.dev'), [StringComparison]::OrdinalIgnoreCase) -ge 0)
         if (-not $ours) {
             $name = if ($process) { "$($process.ProcessName) ($($process.Path))" } else { "process $($listener.OwningProcess)" }
-            throw "Port $port is in use by $name. Close that program (only one copy of this application can run at a time), or choose another port in ports.ini, and start again."
+            throw "Port $port is in use by $name. Close that program (only one copy of this application can run at a time), or choose another port in services.ini, and start again."
         }
     }
 }
@@ -64,25 +70,32 @@ $firstLogin = Join-Path $env:USERPROFILE '.navnotam\initial-admin-password.txt'
 Write-Host 'Starting the application...'
 # Map files and kept originals are found relative to the project folder, wherever this script is run from.
 $env:APP_HOME = $root
-# The ports from ports.ini reach the application through its environment.
-$env:SERVER_PORT = "$($ports.APP_PORT)"
-$env:DB_URL = "jdbc:postgresql://localhost:$($ports.POSTGRES_PORT)/navnotam?currentSchema=navnotam,public"
-$env:GEOSERVER_URL = "http://localhost:$($ports.GEOSERVER_PORT)/geoserver"
-$env:GEOSERVER_DB_PORT = "$($ports.POSTGRES_PORT)"
+# The application reads services.ini itself. Values left over in this window would win over it.
+foreach ($name in 'SERVER_PORT', 'SERVER_ADDRESS', 'DB_URL', 'DB_USER', 'GEOSERVER_URL', 'GEOSERVER_DB_HOST', 'GEOSERVER_DB_PORT') {
+    Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+}
+$javaArgs = @('-Xms128m', "-Xmx$($services.AppMemory)") + $services.JavaOptions + @('-jar', ('"' + $war + '"'))
+Write-Host "  size $($services.Size): up to $($services.AppMemory) of memory"
 # change-passwords.bat -ResetAdmin: that application account gets a one-time password on this start, once.
 $resetAdmin = Join-Path $root '.dev\reset-admin'
 if (Test-Path $resetAdmin) {
     $env:RESET_ADMIN = (Get-Content $resetAdmin -Raw).Trim()
     Remove-Item $resetAdmin -Force
 }
-$app = Start-Process -FilePath $java -ArgumentList @('-jar', ('"' + $war + '"')) -WorkingDirectory $root -NoNewWindow -PassThru
+$app = Start-Process -FilePath $java -ArgumentList $javaArgs -WorkingDirectory $root -NoNewWindow -PassThru
+# This window only asks the application on this computer whether it is up, so a certificate of one's own is fine here.
+if ($services.AppSecure) {
+    Add-Type -TypeDefinition 'public static class NavTrust { public static void Local() { System.Net.ServicePointManager.ServerCertificateValidationCallback = (a, b, c, d) => true; } }'
+    [NavTrust]::Local()
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+}
 try {
     # GeoServer can take about a minute, and the page picks how to draw warnings when it opens.
     $ready = $false
     for ($i = 0; $i -lt 60 -and -not $app.HasExited; $i++) {
         try {
             $health = Invoke-RestMethod -TimeoutSec 2 ($url + 'api/health')
-            if ($health.layerReady) { $ready = $true; break }
+            if ($health.layerReady -or ($health.status -eq 'UP' -and -not $services.UseGeoserver)) { $ready = $true; break }
         } catch { }
         Start-Sleep -Seconds 2
     }
@@ -106,7 +119,7 @@ try {
         "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe",
         "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
     )
-    $opened = $false
+    $opened = [bool]$Server
     foreach ($browser in $browsers) {
         if ($opened -or -not (Test-Path $browser)) { continue }
         $profileDir = Join-Path $root ('.dev\browser-' + [IO.Path]::GetFileNameWithoutExtension($browser))
@@ -123,12 +136,15 @@ try {
     # signed out by the restart.
     $restarts = 0
     while ($true) {
+        $began = Get-Date
         $app.WaitForExit()
+        # One that had run for an hour is not failing over and over.
+        if ((Get-Date) - $began -gt [TimeSpan]::FromHours(1)) { $restarts = 0 }
         if ($app.ExitCode -eq 0 -or $restarts -ge 5) { break }
         $restarts++
         Write-Host "The application stopped unexpectedly (exit code $($app.ExitCode)). Restarting in 5 seconds, attempt $restarts of 5."
         Start-Sleep -Seconds 5
-        $app = Start-Process -FilePath $java -ArgumentList @('-jar', ('"' + $war + '"')) -WorkingDirectory $root -NoNewWindow -PassThru
+        $app = Start-Process -FilePath $java -ArgumentList $javaArgs -WorkingDirectory $root -NoNewWindow -PassThru
     }
 } finally {
     if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force -Confirm:$false }

@@ -1,0 +1,42 @@
+# systemd service for GeoServer beside the NAVAREA / NOTAM Visualizer. Installed by install-ubuntu.sh --geoserver.
+# Its address and port are in /opt/navnotam/services.ini (deploy/apply-services.sh puts them in its start.ini).
+
+[Unit]
+Description=GeoServer for the NAVAREA / NOTAM Visualizer
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=navnotam
+Group=navnotam
+WorkingDirectory=/opt/navnotam/geoserver
+# JAVA_MEMORY comes from navnotam-geoserver.service.d/size.conf (SIZE in services.ini).
+Environment=JAVA_MEMORY=-Xmx1g
+ExecStart=/usr/bin/java -Xms256m $JAVA_MEMORY -Djava.awt.headless=true -DGEOSERVER_DATA_DIR=/opt/navnotam/geoserver/data_dir \
+    --add-exports=java.desktop/sun.awt.image=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED \
+    --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED \
+    --add-opens=java.base/java.text=ALL-UNNAMED --add-opens=java.desktop/java.awt.font=ALL-UNNAMED \
+    --add-opens=java.desktop/sun.awt.image=ALL-UNNAMED --add-opens=java.naming/com.sun.jndi.ldap=ALL-UNNAMED \
+    --add-opens=java.desktop/sun.java2d.pipe=ALL-UNNAMED -jar start.jar
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=45
+SuccessExitStatus=143
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictNamespaces=true
+ReadWritePaths=/opt/navnotam/geoserver
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

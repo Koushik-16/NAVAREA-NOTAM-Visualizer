@@ -1,0 +1,7 @@
+# Files used on Linux keep Linux line endings, also when the project folder is copied there from Windows.
+*.sh text eol=lf
+mvnw text eol=lf
+deploy/*.service text eol=lf
+deploy/*.conf text eol=lf
+deploy/*.example text eol=lf
+*.glb binary

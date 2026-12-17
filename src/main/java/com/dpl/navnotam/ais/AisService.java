@@ -31,8 +31,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Ships from a local AIS receiver, with no internet: NMEA sentences arrive over UDP (AIS_UDP_PORT in ports.ini) or
- * from a receiver serving them over TCP (AIS_TCP in devices.ini). The latest state of each ship is kept in memory for
+ * Ships from a local AIS receiver, with no internet: NMEA sentences arrive over UDP (AIS_UDP_PORT in services.ini) or
+ * from a receiver serving them over TCP (AIS_TCP in services.ini). The latest state of each ship is kept in memory for
  * 30 minutes, with its last few positions, and every 20 seconds the ships are checked against the warning areas in
  * force: a ship inside one is flagged. Positions are also kept in the database for past voyages (AisHistory).
  */
